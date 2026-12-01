@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.models.raw_data import OfferCache, OrderRaw
 from app.models.account import Account
 from app.models.sku import SkuAlias, SkuMaster
+from app.models.tenant import Tenant
 from app.services.sku_mapping_service import apply_multiplier, load_patterns
 
 logger = logging.getLogger("apos.sku_import")
@@ -20,21 +21,37 @@ class AutoImportResult:
     no_sku: int  # offers without external.id
 
 
-def auto_import_from_offers(account_id: int, db: Session) -> AutoImportResult:
-    """Create SkuMaster + SkuAlias for every offer in offers_cache that has a SKU.
-    Existing masters (matched by sku_key) are never overwritten."""
+def auto_import_from_offers(
+    account_id: int, db: Session, *, offer_ids: list[str] | None = None, commit: bool = True,
+) -> AutoImportResult:
+    """Create missing product cards and aliases from offers that have a SKU."""
     account = db.get(Account, account_id)
     if not account:
         raise ValueError(f"Account {account_id} not found")
     tenant_id = account.tenant_id
-    offers = (
-        db.query(OfferCache)
-        .filter(OfferCache.tenant_id == tenant_id, OfferCache.account_id == account_id, OfferCache.sku.isnot(None))
-        .all()
-    )
+    db.get(Tenant, tenant_id, with_for_update={"key_share": True})
+    query = db.query(OfferCache).filter(OfferCache.tenant_id == tenant_id, OfferCache.account_id == account_id)
+    if offer_ids is not None:
+        query = query.filter(OfferCache.offer_id.in_(offer_ids))
+    offers = query.order_by(OfferCache.stock_available.is_(None), OfferCache.id).all()
+    sku_keys = {(offer.sku or "").strip() for offer in offers} - {""}
+    masters = {
+        master.sku_key: master for master in db.query(SkuMaster)
+        .filter(SkuMaster.tenant_id == tenant_id, SkuMaster.sku_key.in_(sku_keys))
+    }
+    alias_names = {
+        name for (name,) in db.query(SkuAlias.raw_name)
+        .filter(SkuAlias.tenant_id == tenant_id, SkuAlias.account_id == account_id)
+    }
 
     added = skipped = no_sku = 0
     patterns = load_patterns(db, tenant_id)
+    multipliers = {
+        offer.id: apply_multiplier(offer.name or offer.sku or "", patterns)[1]
+        for offer in offers
+    }
+    # Prefer a single-unit offer as the source of a new product card's name.
+    offers.sort(key=lambda offer: multipliers[offer.id] != 1)
     order_vat_rows = (
         db.query(OrderRaw.sku, OrderRaw.vat_rate)
         .filter(
@@ -61,7 +78,7 @@ def auto_import_from_offers(account_id: int, db: Session) -> AutoImportResult:
         imported_vat_rate = offer.vat_rate if offer.vat_rate is not None else order_vat_by_sku.get(sku_key)
 
         # Find or create SkuMaster
-        master = db.query(SkuMaster).filter(SkuMaster.tenant_id == tenant_id, SkuMaster.sku_key == sku_key).first()
+        master = masters.get(sku_key)
         if not master:
             master = SkuMaster(
                 tenant_id=tenant_id,
@@ -71,6 +88,7 @@ def auto_import_from_offers(account_id: int, db: Session) -> AutoImportResult:
             )
             db.add(master)
             db.flush()  # populate master.id before alias insert
+            masters[sku_key] = master
             added += 1
             logger.info("Created SkuMaster sku_key=%s", sku_key)
         else:
@@ -79,28 +97,21 @@ def auto_import_from_offers(account_id: int, db: Session) -> AutoImportResult:
             skipped += 1
 
         # Create SkuAlias if not already present for this offer
-        existing_alias = (
-            db.query(SkuAlias)
-            .filter(
-                SkuAlias.tenant_id == tenant_id,
-                SkuAlias.account_id == account_id,
-                SkuAlias.raw_name == (offer.name or sku_key),
-            )
-            .first()
-        )
-        if not existing_alias:
-            _, mult = apply_multiplier(offer.name or sku_key, patterns)
+        alias_name = offer.name or sku_key
+        if alias_name not in alias_names:
             db.add(
                 SkuAlias(
                     tenant_id=tenant_id,
                     sku_master_id=master.id,
                     account_id=account_id,
-                    raw_name=offer.name or sku_key,
-                    multiplier=mult,
+                    raw_name=alias_name,
+                    multiplier=multipliers[offer.id],
                 )
             )
+            alias_names.add(alias_name)
 
-    db.commit()
+    if commit:
+        db.commit()
     logger.info(
         "auto_import account=%d: added=%d skipped=%d no_sku=%d",
         account_id, added, skipped, no_sku,
@@ -119,6 +130,7 @@ def auto_import_from_orders(account_id: int, db: Session) -> AutoImportResult:
     if not account:
         raise ValueError(f"Account {account_id} not found")
     tenant_id = account.tenant_id
+    db.get(Tenant, tenant_id, with_for_update={"key_share": True})
 
     rows = db.execute(
         text("""

@@ -6,8 +6,8 @@ from sqlalchemy import text
 
 from app.core.security import hash_password
 from app.models.account import Account
-from app.models.raw_data import OfferCache, StockLevel
-from app.models.sku import SkuMaster
+from app.models.raw_data import OfferCache, OrderRaw, StockLevel
+from app.models.sku import SkuAlias, SkuMaster
 from app.models.user import User, UserSession
 from app.services.allegro import AllegroService
 from app.services.import_service import ImportService
@@ -20,6 +20,7 @@ def _xrw() -> dict:
 @pytest.fixture
 def stock_import_fixture(app_client, seeded_db):
     db = seeded_db["db"]
+    db.execute(text("DELETE FROM sku_aliases WHERE account_id IN (SELECT id FROM accounts WHERE allegro_client_id LIKE 'stock-import-%')"))
     db.execute(text("DELETE FROM stock_levels WHERE sku_id IN (SELECT id FROM sku_masters WHERE sku_key LIKE 'stock-import-%')"))
     db.execute(text("DELETE FROM offers_cache WHERE offer_id LIKE 'stock-import-%'"))
     db.execute(text("DELETE FROM sku_masters WHERE sku_key LIKE 'stock-import-%'"))
@@ -64,6 +65,7 @@ def stock_import_fixture(app_client, seeded_db):
         yield {"db": db, "account": account, "sku": sku, "client": app_client}
     finally:
         app_client.cookies.clear()
+        db.execute(text("DELETE FROM sku_aliases WHERE account_id IN (SELECT id FROM accounts WHERE allegro_client_id LIKE 'stock-import-%')"))
         db.execute(text("DELETE FROM stock_levels WHERE sku_id IN (SELECT id FROM sku_masters WHERE sku_key LIKE 'stock-import-%')"))
         db.execute(text("DELETE FROM offers_cache WHERE offer_id LIKE 'stock-import-%'"))
         db.execute(text("DELETE FROM sku_masters WHERE sku_key LIKE 'stock-import-%'"))
@@ -84,6 +86,7 @@ def test_allegro_offers_extract_stock_available(monkeypatch, seeded_db):
             "external": {"id": "stock-import-sku"},
             "name": "Stock Import SKU",
             "sellingMode": {"price": {"amount": "19.99", "currency": "PLN"}},
+            "publication": {"status": "ACTIVE"},
             "stock": {"available": 17, "sold": 3},
         }
     ])
@@ -114,7 +117,7 @@ def test_sync_offers_imports_stock_levels(monkeypatch, stock_import_fixture):
         {
             "offer_id": "stock-import-offer-2",
             "sku": sku.sku_key,
-            "name": sku.name,
+            "name": f"2 x {sku.name}",
             "price": "12.00",
             "vat_rate": "23",
             "currency": "PLN",
@@ -125,12 +128,56 @@ def test_sync_offers_imports_stock_levels(monkeypatch, stock_import_fixture):
 
     count = service._sync_offers(account.id, 1)
 
-    assert count == 2
+    assert count.offers == 2
     offer = db.query(OfferCache).filter_by(offer_id="stock-import-offer-1").one()
     assert offer.stock_available == 4
     level = db.query(StockLevel).filter_by(tenant_id=1, sku_id=sku.id).one()
-    assert level.quantity == 10
+    assert level.quantity == 12
     assert level.updated_by == "allegro"
+
+    other_account = Account(
+        tenant_id=1, name="Second stock account", allegro_client_id="stock-import-other-client",
+        allegro_client_secret="secret", access_token="access", refresh_token="refresh",
+    )
+    db.add(other_account)
+    db.flush()
+    db.add(OfferCache(tenant_id=1, account_id=other_account.id, offer_id="stock-import-other-account",
+                      sku=sku.sku_key, name=sku.name, stock_available=5))
+    db.add(OrderRaw(tenant_id=1, account_id=account.id, order_id="stock-import-order",
+                    line_item_id="stock-import-order-line", offer_id="stock-import-offer-2", sku=sku.sku_key,
+                    quantity=3, status="READY_FOR_PROCESSING", bought_at=datetime.utcnow()))
+    db.commit()
+
+    client = stock_import_fixture["client"]
+    assert client.get("/api/v1/stock/settings").json()["stock_aggregation"] == 0
+    response = client.put("/api/v1/stock/settings", headers=_xrw(), json={
+        "threshold_critical": 14, "threshold_warning": 30, "stock_aggregation": 1,
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["stock_aggregation"] == 1
+
+    def stock_row(account_id=None):
+        params = {"account_id": account_id} if account_id is not None else {}
+        response = client.get("/api/v1/stock/", params=params)
+        assert response.status_code == 200, response.text
+        return next(row for row in response.json() if row["sku_id"] == sku.id)
+
+    def quantity(account_id=None):
+        return stock_row(account_id)["quantity"]
+
+    assert quantity() == 21
+    assert stock_row()["sold_15d"] == 6
+    assert quantity(account.id) == 16
+    assert quantity(other_account.id) == 5
+    assert client.put(f"/api/v1/stock/{sku.id}", headers=_xrw(), json={"sync_from_allegro": False}).status_code == 200
+    assert quantity(other_account.id) == 21
+    assert client.put(f"/api/v1/stock/{sku.id}", headers=_xrw(), json={"sync_from_allegro": True}).status_code == 200
+    assert quantity(other_account.id) == 5
+    assert client.post(f"/api/v1/accounts/{other_account.id}/disconnect", headers=_xrw()).status_code == 204
+    assert quantity() == 16
+    assert client.put("/api/v1/stock/settings", headers=_xrw(), json={
+        "threshold_critical": 14, "threshold_warning": 30, "stock_aggregation": 0,
+    }).status_code == 200
 
 
 @pytest.mark.contract
@@ -192,6 +239,75 @@ def test_stock_auto_import_fetches_allegro_stock(monkeypatch, stock_import_fixtu
     level = db.query(StockLevel).filter_by(tenant_id=1, sku_id=sku.id).one()
     assert level.quantity == 9
     assert level.updated_by == "allegro"
+
+
+@pytest.mark.contract
+def test_stock_auto_import_creates_unsold_product_and_preserves_reported_zero(monkeypatch, stock_import_fixture):
+    account = stock_import_fixture["account"]
+    client = stock_import_fixture["client"]
+    db = stock_import_fixture["db"]
+    row = {
+        "offer_id": "stock-import-unsold",
+        "sku": " stock-import-unsold ",
+        "name": "Unsold product",
+        "price": "10.00",
+        "currency": "PLN",
+        "stock_available": 0,
+    }
+    offers = [
+        dict(row, offer_id="stock-import-bundle", name="2 x Unsold product"),
+        row,
+        dict(row, offer_id="stock-import-other"),
+        dict(row, offer_id="stock-import-no-sku", sku=" "),
+        dict(row, offer_id="stock-import-ended", sku="stock-import-ended", stock_available=None),
+    ]
+    monkeypatch.setattr(
+        AllegroService, "get_all_offers", lambda _self, account_id: offers if account_id == account.id else [],
+    )
+
+    response = client.post("/api/v1/stock/auto-import", headers=_xrw())
+    assert response.status_code == 200, response.text
+    assert response.json()["products_added"] == 1
+    assert response.json()["offers_without_sku"] == 1
+    assert response.json()["unique_skus"] == 2
+    product = db.query(SkuMaster).filter_by(tenant_id=1, sku_key="stock-import-unsold").one()
+    assert product.name == "Unsold product"
+    assert db.query(StockLevel).filter_by(sku_id=product.id).one().quantity == 0
+    # Ended offers stay in offers_cache but do not create product cards.
+    assert db.query(SkuMaster).filter_by(tenant_id=1, sku_key="stock-import-ended").first() is None
+
+    response = client.post("/api/v1/stock/auto-import", headers=_xrw())
+    assert response.status_code == 200, response.text
+    assert response.json()["products_added"] == 0
+    assert db.query(SkuAlias).filter_by(account_id=account.id, sku_master_id=product.id).count() == 2
+
+    assert next(row for row in client.get("/api/v1/stock/").json() if row["sku_id"] == product.id)["quantity_known"]
+    offers.clear()
+    assert client.post("/api/v1/stock/auto-import", headers=_xrw()).status_code == 200
+    assert not next(row for row in client.get("/api/v1/stock/").json() if row["sku_id"] == product.id)["quantity_known"]
+
+
+@pytest.mark.contract
+def test_disconnect_preserves_account_offers_and_products(stock_import_fixture):
+    account = stock_import_fixture["account"]
+    client = stock_import_fixture["client"]
+    db = stock_import_fixture["db"]
+    sku = stock_import_fixture["sku"]
+    db.add(OfferCache(offer_id="stock-import-disconnect", tenant_id=1, account_id=account.id,
+                      sku=sku.sku_key, name=sku.name))
+    db.commit()
+    account_id = account.id
+
+    response = client.post(f"/api/v1/accounts/{account_id}/disconnect", headers=_xrw())
+    assert response.status_code == 204, response.text
+    db.refresh(account)
+    assert account.access_token is None
+    assert account.refresh_token is None
+    assert account.token_expires_at is None
+    assert db.query(OfferCache).filter_by(account_id=account_id).count() == 1
+    assert db.get(SkuMaster, sku.id) is not None
+    response = client.post(f"/api/v1/import/sync/{account_id}", headers=_xrw())
+    assert response.status_code == 400
 
 
 @pytest.mark.contract

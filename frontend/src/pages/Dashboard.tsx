@@ -6,6 +6,8 @@ import { useFinancialVault } from '../context/FinancialVaultContext'
 import { useFinancialDisplayMode } from '../context/FinancialDisplayModeContext'
 import { computeFinancials, decryptCost, encryptCost, skuCostAad, skuCostHistoryAad } from '../crypto/financialVault'
 import { waitForBrowserIdle, yieldToBrowser } from '../utils/browserYield'
+import { summarizeProductRows } from '../utils/costCompleteness'
+import { allegroCostForMode, allegroAdjustmentForMode } from '../utils/allegroCostMode'
 import { EmptyDashboard } from '../components/EmptyDashboard'
 import {
   f, pct, neg, sumMoney, profitMoney, costMoney, grossToNet23, num,
@@ -21,10 +23,9 @@ type FinancialSummaryCache = { cacheKey: string; value: PnLSummary }
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const
 const EMPTY_PRODUCTS: DashboardProductRow[] = []
 const profitLabel = (showNet: boolean) => showNet ? 'Zysk netto' : 'Zysk brutto'
+const costCoverageNote = (data: PnLSummary) => `Produkty bez kosztu zakupu: ${data.missing_cost_rows} (koszt ma ${data.cost_coverage_pct == null ? '–' : f(data.cost_coverage_pct, 1) + '%'} przychodu)`
 const profitPerUnitLabel = (showNet: boolean) => showNet ? 'Zysk netto / szt.' : 'Zysk brutto / szt.'
 
-const neutralAllegroCost = (netCost: string | number | null | undefined) => num(netCost)
-const neutralAllegroAdjustment = (grossAdjustment: string | number | null | undefined) => grossToNet23(grossAdjustment)
 const ADS_IMP_INFO = 'Koszt Allegro Ads z zaimportowanego pliku statystyk ofert. To jest podstawowe źródło przypisania kosztu reklamy do konkretnych ofert/SKU.'
 const ADS_NSP_INFO = 'Korekta Allegro Ads z billing API (NSP), która wyrównuje import IMP do kosztu widocznego w API. Wartość dodatnia oznacza brakujący koszt z API względem importu; wartość ujemna oznacza, że import jest wyższy niż NSP.'
 
@@ -76,11 +77,11 @@ async function decryptProductRows(
     if (shouldCancel?.()) return next
     const unitCostForMode = unitCost == null ? null : visibleUnitCost(unitCost, p.vat_rate, isVatPayer)
     const revenue = isVatPayer ? Number(p.revenue_net) : Number(p.revenue_gross)
-    const totalAllegro = neutralAllegroCost(p.total_allegro_net)
-    const priceAdjust = neutralAllegroAdjustment(p.price_adjust_cost)
-    const campaignBonus = neutralAllegroAdjustment(p.campaign_bonus)
-    const refundCommission = neutralAllegroAdjustment(p.refund_commission)
-    const commissionRefunds = neutralAllegroAdjustment(p.commission_refunds_amount)
+    const totalAllegro = allegroCostForMode(p.total_allegro_net, p.total_allegro, isVatPayer)
+    const priceAdjust = allegroAdjustmentForMode(p.price_adjust_cost, isVatPayer)
+    const campaignBonus = allegroAdjustmentForMode(p.campaign_bonus, isVatPayer)
+    const refundCommission = allegroAdjustmentForMode(p.refund_commission, isVatPayer)
+    const commissionRefunds = allegroAdjustmentForMode(p.commission_refunds_amount, isVatPayer)
     const metrics = computeFinancials({
       revenue,
       units: p.units_sold,
@@ -116,18 +117,26 @@ async function buildFinancialSummary(
   shouldCancel?: () => boolean,
 ): Promise<PnLSummary> {
   const financialRows = await decryptProductRows(rows, key, isVatPayer, onProgress, shouldCancel)
-  const cogs = financialRows.reduce((sum, r) => sum + Number(r.cogs ?? 0), 0)
-  const profit = financialRows.reduce((sum, r) => sum + Number(r.profit_net ?? 0), 0)
-  const revenue = isVatPayer ? Number(summary.revenue_net) : Number(summary.revenue_gross)
-  const totalAllegro = neutralAllegroCost(summary.total_allegro_net)
+  const { cogs, profit, revenueComplete, revenueTotal, missingCostRows, marginPct } = summarizeProductRows(
+    financialRows.map(r => ({
+      revenue: Number(isVatPayer ? r.revenue_net : r.revenue_gross),
+      cogs: r.cogs == null ? null : Number(r.cogs),
+      profit: r.profit_net == null ? null : Number(r.profit_net),
+    })),
+  )
+  const totalAllegro = missingCostRows > 0
+    ? financialRows.reduce((sum, r) => sum + (r.profit_net == null ? 0 : allegroCostForMode(r.total_allegro_net, r.total_allegro, isVatPayer)), 0)
+    : allegroCostForMode(summary.total_allegro_net, summary.total_allegro, isVatPayer)
   return {
     ...summary,
     cogs: String(cogs),
     profit_net: String(profit),
-    margin_pct: revenue > 0 ? String((profit / revenue) * 100) : null,
+    margin_pct: marginPct == null ? null : String(marginPct),
+    missing_cost_rows: missingCostRows,
+    cost_coverage_pct: revenueTotal > 0 ? String(revenueComplete / revenueTotal * 100) : null,
     roi_pct: cogs > 0 ? String((profit / cogs) * 100) : null,
-    kp_ratio: revenue > 0 ? String((cogs / revenue) * 100) : null,
-    kcap_ratio: revenue > 0 ? String(((cogs + totalAllegro) / revenue) * 100) : null,
+    kp_ratio: revenueComplete > 0 ? String((cogs / revenueComplete) * 100) : null,
+    kcap_ratio: revenueComplete > 0 ? String(((cogs + totalAllegro) / revenueComplete) * 100) : null,
   }
 }
 
@@ -287,6 +296,7 @@ function SummaryTile({
             <div>
               <p className="text-slate-500">{profitLabel(isVatPayer)}</p>
               <p className={`font-semibold ${profitColor}`}>{profitMoney(data!.profit_net, currency)}</p>
+              {(data!.missing_cost_rows ?? 0) > 0 && <p className="text-xs text-slate-400">{costCoverageNote(data!)}</p>}
             </div>
             <div>
               <p className="text-slate-500">Marża</p>
@@ -572,6 +582,7 @@ function DetailPanel({ data, color, isVatPayer }: { data: PnLSummary; color: str
                 {f(data.profit_net)} zł
               </span>
             </div>
+            {(data.missing_cost_rows ?? 0) > 0 && <p className="text-xs text-slate-400 mt-1">{costCoverageNote(data)}</p>}
           </div>
         </div>
 
@@ -1038,17 +1049,17 @@ function ProductDetailModal({
       const costMultiplier = Number(rawDetail.cost_multiplier ?? 1)
       const unitCost = rawUnitCost == null ? null : rawUnitCost * (Number.isFinite(costMultiplier) && costMultiplier > 0 ? costMultiplier : 1)
       const unitCostForMode = unitCost == null ? null : visibleUnitCost(unitCost, rawDetail.vat_rate, isVatPayer)
-      const totalAllegro = neutralAllegroCost(rawDetail.total_allegro_net)
+      const totalAllegro = allegroCostForMode(rawDetail.total_allegro_net, rawDetail.total_allegro, isVatPayer)
       const metrics = computeFinancials({
         revenue: isVatPayer ? Number(rawDetail.revenue_net) : Number(rawDetail.revenue_gross),
         units: rawDetail.units_sold,
         costUnits: Number(rawDetail.cogs_units ?? rawDetail.units_sold),
         unitCost: unitCostForMode,
         totalAllegro,
-        priceAdjust: neutralAllegroAdjustment(rawDetail.price_adjust_cost ?? 0),
-        campaignBonus: neutralAllegroAdjustment(rawDetail.campaign_bonus ?? 0),
-        refundCommission: neutralAllegroAdjustment(rawDetail.refund_commission ?? 0),
-        commissionRefunds: neutralAllegroAdjustment(rawDetail.commission_refunds_amount ?? 0),
+        priceAdjust: allegroAdjustmentForMode(rawDetail.price_adjust_cost ?? 0, isVatPayer),
+        campaignBonus: allegroAdjustmentForMode(rawDetail.campaign_bonus ?? 0, isVatPayer),
+        refundCommission: allegroAdjustmentForMode(rawDetail.refund_commission ?? 0, isVatPayer),
+        commissionRefunds: allegroAdjustmentForMode(rawDetail.commission_refunds_amount ?? 0, isVatPayer),
       })
       if (!cancelled) setDetail({
         ...rawDetail,

@@ -304,6 +304,74 @@ def test_unmatched_offer_logged_but_imported():
     assert "KNOWN001" not in unmatched
 
 
+# ── Pure parsing tests: thousand separators & invalid values (no DB) ───────────
+
+def test_parse_decimal_thousands_separator():
+    from app.api.ads_import import _parse_decimal
+    assert _parse_decimal("1 234,56 PLN") == Decimal("1234.56")
+    assert _parse_decimal("1\u00a0234,56 PLN") == Decimal("1234.56")
+    assert _parse_decimal("1\u202f234,56 PLN") == Decimal("1234.56")
+
+
+def test_parse_decimal_dot_comma_combinations():
+    from app.api.ads_import import _parse_decimal
+    assert _parse_decimal("1.234,56") == Decimal("1234.56")
+    assert _parse_decimal("1234,56 PLN") == Decimal("1234.56")
+    assert _parse_decimal("12.5") == Decimal("12.5")
+    assert _parse_decimal("") == Decimal("0")
+    assert _parse_decimal("3,5%") == Decimal("3.5")
+    assert _parse_decimal("1,234.56") == Decimal("1234.56")
+    for placeholder in ("-", "–", "—", "n/a", "brak", " - "):
+        assert _parse_decimal(placeholder) == Decimal("0")
+
+
+def test_parse_decimal_invalid_raises_value_error():
+    from app.api.ads_import import _parse_decimal
+    with pytest.raises(ValueError) as exc_info:
+        _parse_decimal("abc")
+    assert "abc" in str(exc_info.value)
+    with pytest.raises(ValueError) as exc_info:
+        _parse_decimal("12,3,4")
+    assert "12,3,4" in str(exc_info.value)
+
+
+def test_parse_int_thousands_and_decimal_truncation():
+    from app.api.ads_import import _parse_int
+    assert _parse_int("1 234") == 1234
+    assert _parse_int("\u00a01\u202f234") == 1234
+    assert _parse_int("") == 0
+    assert _parse_int("12,0") == 12
+    assert _parse_int("12.5") == 12
+
+
+def test_parse_int_invalid_raises_value_error():
+    from app.api.ads_import import _parse_int
+    with pytest.raises(ValueError) as exc_info:
+        _parse_int("xyz")
+    assert "xyz" in str(exc_info.value)
+
+
+def test_rows_to_records_bad_cost_raises_with_row_number():
+    from app.api.ads_import import _rows_to_records
+    rows = [
+        {
+            "Numer klikniętej oferty": "OK001",
+            "Okres": "01-04-2026",
+            "Koszt(PLN)": "10,00 PLN",
+        },
+        {
+            "Numer klikniętej oferty": "BAD001",
+            "Okres": "02-04-2026",
+            "Koszt(PLN)": "12,3,4",
+        },
+    ]
+    with pytest.raises(ValueError) as exc_info:
+        _rows_to_records(rows, account_id=1, filename="bad.csv", known_offer_ids=set())
+    message = str(exc_info.value)
+    assert "Wiersz 3" in message
+    assert "12,3,4" in message
+
+
 # ── DB-dependent tests ─────────────────────────────────────────────────────────
 
 @pytest.fixture(scope="function")

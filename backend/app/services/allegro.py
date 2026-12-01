@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
 import httpx
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import is_hosted, settings
@@ -29,6 +30,10 @@ def allegro_user_agent() -> str:
 
 # Allegro hard limit: offset + limit <= 10 000
 ALLEGRO_MAX_OFFSET = 10_000
+ACCOUNT_ALREADY_LINKED = (
+    "To konto Allegro było już wcześniej dodane do ProfitOS. "
+    "Jeśli to pomyłka, napisz do supportu."
+)
 
 
 class AllegroService:
@@ -104,19 +109,30 @@ class AllegroService:
         claim = (
             self.db.query(AllegroAccountClaim)
             .filter(AllegroAccountClaim.allegro_user_id == allegro_user_id)
+            .with_for_update()
             .first()
         ) if is_hosted() else None
-        if claim and (account is None or claim.account_id != account.id):
-            raise ValueError(
-                "To konto Allegro było już wcześniej dodane do ProfitOS. "
-                "Jeśli to pomyłka, napisz do supportu."
-            )
+        if claim and claim.tenant_id != tenant_id:
+            raise ValueError(ACCOUNT_ALREADY_LINKED)
 
-        existing = account or (
+        if account is not None:
+            account = self.db.get(Account, account.id, with_for_update=True, populate_existing=True)
+            if account is None:
+                raise ValueError("Integracja Allegro została usunięta. Odśwież ustawienia.")
+        matched = (
             self.db.query(Account)
             .filter(Account.tenant_id == tenant_id, Account.allegro_user_id == allegro_user_id)
             .first()
         )
+        if account is not None:
+            if account.tenant_id != tenant_id or account.allegro_user_id not in (None, allegro_user_id):
+                raise ValueError("Zaloguj się na konto Allegro przypisane do tej integracji.")
+            if matched is not None and matched.id != account.id:
+                raise ValueError(ACCOUNT_ALREADY_LINKED)
+
+        existing = account or matched
+        if claim and claim.account_id is not None and (existing is None or claim.account_id != existing.id):
+            raise ValueError(ACCOUNT_ALREADY_LINKED)
         client_id, client_secret = self._client_credentials(existing)
         if existing is None:
             existing = Account(
@@ -127,26 +143,35 @@ class AllegroService:
                 allegro_user_id=allegro_user_id,
             )
             self.db.add(existing)
-            self.db.flush()
         else:
             existing.name = _account_name_from_profile(profile)
             existing.allegro_client_id = client_id
             existing.allegro_client_secret = client_secret
             existing.allegro_user_id = allegro_user_id
 
-        saved = self._save_tokens(existing, token_data, commit=False)
-        if is_hosted() and claim is None:
-            self.db.add(AllegroAccountClaim(
-                allegro_user_id=allegro_user_id,
-                tenant_id=tenant_id,
-                account_id=saved.id,
-                account_name=saved.name,
-            ))
-        elif claim is not None:
-            claim.tenant_id = tenant_id
-            claim.account_id = saved.id
-            claim.account_name = saved.name
-        self.db.commit()
+        try:
+            saved = self._save_tokens(existing, token_data, commit=False)
+            if is_hosted() and claim is None:
+                self.db.add(AllegroAccountClaim(
+                    allegro_user_id=allegro_user_id,
+                    tenant_id=tenant_id,
+                    account_id=saved.id,
+                    account_name=saved.name,
+                ))
+            elif claim is not None:
+                claim.account_id = saved.id
+                claim.account_name = saved.name
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+            if constraint in {
+                "uq_accounts_tenant_allegro_user_id",
+                "allegro_account_claims_allegro_user_id_key",
+                "ix_allegro_account_claims_allegro_user_id",
+            }:
+                raise ValueError("Trwa łączenie tego konta Allegro. Odśwież ustawienia i spróbuj ponownie.") from exc
+            raise
         self.db.refresh(saved)
         return saved
 
@@ -158,6 +183,13 @@ class AllegroService:
             account.token_expires_at
             and account.token_expires_at > _now() + timedelta(minutes=5)
         ):
+            return account
+        # Serialize refresh with disconnect so a late response cannot restore cleared tokens.
+        account = self.db.get(Account, account_id, with_for_update=True, populate_existing=True)
+        if not account or not account.refresh_token:
+            raise ValueError(f"Account {account_id} is not connected to Allegro")
+        if account.token_expires_at and account.token_expires_at > _now() + timedelta(minutes=5):
+            self.db.commit()
             return account
         resp = httpx.post(
             ALLEGRO_TOKEN_URL,
@@ -373,17 +405,18 @@ class AllegroService:
         return data if isinstance(data, list) else data.get("billingTypes", [])
 
     def get_all_offers(self, account_id: int) -> list[dict]:
-        """Offers have no date filter — plain offset pagination (bounded dataset)."""
+        """Fetch the seller's catalog across publication statuses."""
         account = self.refresh_token_if_needed(account_id)
         offers = self._paginate_offset(
             account,
             url=f"{ALLEGRO_API_BASE}/sale/offers",
-            params={"limit": 1000, "publication.status": "ACTIVE"},
+            params={"limit": 1000},
             data_key="offers",
         )
         rows: list[dict] = []
         for o in offers:
             offer_id = o.get("id", "")
+            active = (o.get("publication") or {}).get("status") == "ACTIVE"
             external = o.get("external") or {}
             selling = o.get("sellingMode") or {}
             price_obj = selling.get("price") or {}
@@ -394,15 +427,17 @@ class AllegroService:
                 vat_rate = vat_rate if vat_rate is not None else detail_vat_rate
                 ean = ean or detail_ean
             stock = o.get("stock") or {}
+            # Draft and ended prices shouldn't become current price fallbacks in ProfitOS.
             rows.append({
                 "offer_id": offer_id,
                 "sku": external.get("id"),
                 "name": o.get("name"),
-                "price": price_obj.get("amount"),
+                "price": price_obj.get("amount") if active else None,
                 "vat_rate": str(vat_rate) if vat_rate is not None else None,
                 "currency": price_obj.get("currency", "PLN"),
                 "ean": ean,
-                "stock_available": _safe_int(stock.get("available")),
+                "stock_available": _safe_int(stock.get("available")) if active else None,
+                "active": active,
             })
         return rows
 
@@ -449,34 +484,60 @@ class AllegroService:
         limit = int(base_params.get("limit", 100))
         max_pages_per_window = ALLEGRO_MAX_OFFSET // limit  # e.g. 100 pages @ limit=100
 
-        window_start = date_from
-        while window_start < date_to:
-            window_end = min(window_start + timedelta(days=window_days), date_to)
-            params = {
-                **base_params,
-                gte_param: window_start.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                lte_param: window_end.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            }
-            logger.debug("Fetching %s window %s – %s", data_key, window_start.date(), window_end.date())
-
+        def fetch_window(start: datetime, end: datetime) -> list[dict]:
+            """Fetch one closed window [start, end]. Splits recursively on offset ceiling."""
+            window_items: list[dict] = []
+            hit_ceiling = False
             for page in range(max_pages_per_window):
-                params["offset"] = page * limit
+                params = {
+                    **base_params,
+                    gte_param: start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    lte_param: end.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "offset": page * limit,
+                }
                 resp = self._get_with_retry(url, params=params, headers=self._headers(account))
                 items = resp.json().get(data_key, [])
-                results.extend(items)
+                window_items.extend(items)
                 if len(items) < limit:
                     break
                 if page == max_pages_per_window - 1:
-                    logger.warning(
-                        "Window %s–%s hit offset ceiling (%d entries). "
-                        "Reduce window_days if data loss is a concern.",
-                        window_start.date(), window_end.date(),
-                        max_pages_per_window * limit,
-                    )
+                    hit_ceiling = True
+            if not hit_ceiling:
+                return window_items
+            # Okno przepełnione: odrzucamy wyniki i pobieramy je na nowo,
+            # dzieląc okno na dwie połowy, aż każde pod-okno zmieści się pod sufitem.
+            if end - start < timedelta(minutes=1):
+                raise RuntimeError(
+                    f"{data_key}: okno {start.isoformat()}–{end.isoformat()} "
+                    "przekracza sufit offsetu Allegro i jest krótsze niż 1 minuta"
+                )
+            mid = (start + (end - start) / 2).replace(microsecond=0)
+            if mid == start:
+                raise RuntimeError(
+                    f"{data_key}: okno {start.isoformat()}–{end.isoformat()} "
+                    "jest niepodzielne i przekracza sufit offsetu Allegro"
+                )
+            return fetch_window(start, mid) + fetch_window(mid, end)
 
+        window_start = date_from
+        while window_start < date_to:
+            window_end = min(window_start + timedelta(days=window_days), date_to)
+            logger.debug("Fetching %s window %s – %s", data_key, window_start.date(), window_end.date())
+            results.extend(fetch_window(window_start, window_end))
             window_start = window_end
 
-        return results
+        # Deduplikuj po "id", zachowując pierwsze wystąpienie i kolejność.
+        # Okna są zamknięte z obu stron (gte/lte), więc wpis na granicy podziału
+        # mógłby trafić do dwóch pod-okon.
+        seen: set = set()
+        deduped: list[dict] = []
+        for item in results:
+            if isinstance(item, dict) and "id" in item:
+                if item["id"] in seen:
+                    continue
+                seen.add(item["id"])
+            deduped.append(item)
+        return deduped
 
     def _paginate_offset(
         self,
@@ -486,20 +547,25 @@ class AllegroService:
         data_key: str,
     ) -> list[dict]:
         """Simple offset pagination. Stops when a page returns fewer items than limit."""
-        results: list[dict] = []
+        results: dict[str, dict] = {}
         params = dict(params)
         limit = int(params.get("limit", 100))
-        max_pages = ALLEGRO_MAX_OFFSET // limit
+        offset = 0
 
-        for page in range(max_pages):
-            params["offset"] = page * limit
+        while True:
+            params["offset"] = offset
             resp = self._get_with_retry(url, params=params, headers=self._headers(account))
-            items = resp.json().get(data_key, [])
-            results.extend(items)
-            if len(items) < limit:
+            page = resp.json()
+            items = page[data_key]
+            results.update((item["id"], item) for item in items)
+            offset += len(items)
+            total = page.get("totalCount")
+            if not items and total is not None and offset < total:
+                raise ValueError("Allegro returned an incomplete offer catalog")
+            if not items or (total is not None and offset >= total) or (total is None and len(items) < limit):
                 break
 
-        return results
+        return list(results.values())
 
     # ── HTTP with retry ────────────────────────────────────────────────────
 

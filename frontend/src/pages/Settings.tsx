@@ -53,6 +53,10 @@ export default function Settings() {
     mutationFn: accountsApi.delete,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['accounts'] }),
   })
+  const disconnectMutation = useMutation({
+    mutationFn: accountsApi.disconnect,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['accounts'] }),
+  })
 
   const startTotpSetup = async () => {
     setTotpMessage('')
@@ -326,8 +330,23 @@ export default function Settings() {
                       <Link2 size={11} />
                       {account.is_connected ? 'Odnów' : 'Połącz z Allegro'}
                     </a>}
+                    {account.is_connected && <button
+                      type="button"
+                      onClick={() => disconnectMutation.mutate(account.id)}
+                      disabled={disconnectMutation.isPending}
+                      className="text-xs text-slate-600 hover:text-slate-950"
+                    >
+                      Rozłącz
+                    </button>}
                     <button
-                      onClick={() => deleteMutation.mutate(account.id)}
+                      type="button"
+                      aria-label={`Usuń konto ${account.name}`}
+                      disabled={deleteMutation.isPending}
+                      onClick={() => {
+                        if (window.confirm(`Usunąć konto ${account.name}? Jego zamówienia, oferty, rozliczenia i powiązania ofert z produktami zostaną usunięte z ProfitOS.`)) {
+                          deleteMutation.mutate(account.id)
+                        }
+                      }}
                       className="text-slate-500 hover:text-red-400 transition-colors ml-1"
                     >
                       <Trash2 size={14} />
@@ -342,6 +361,11 @@ export default function Settings() {
               </li>
             ))}
           </ul>
+        )}
+        {(disconnectMutation.isError || deleteMutation.isError) && (
+          <p role="alert" className="text-sm text-red-700">
+            {disconnectMutation.isError ? 'Nie udało się rozłączyć konta Allegro.' : 'Nie udało się usunąć konta Allegro.'}
+          </p>
         )}
       </section>}
     </div>

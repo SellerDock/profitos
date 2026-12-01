@@ -2,6 +2,27 @@
 
 Format opiera się na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
+## [1.3.0] – 2026-12-01
+
+### Dodano
+
+- Przycisk „Rozłącz” przy koncie Allegro: usuwa tokeny i wstrzymuje synchronizację, zachowując zamówienia, oferty i powiązania produktów. Usunięcie konta wymaga teraz potwierdzenia.
+- Ustawienie Magazynu „Stan kilku ofert tego samego SKU”: wspólny zapas (największy stan, domyślnie) albo rozdzielony zapas (suma stanów).
+
+### Poprawiono (audyt obliczeń zysku z 13.11.2026)
+
+- Zamówienie lub produkt bez ceny zakupu nie pokazuje już zawyżonego zysku: zamówienie ma oznaczenie „brak kosztu”, a marża w podsumowaniu liczy się tylko z produktów z kosztem, z informacją, jaka część przychodu ma koszt.
+- Tryb brutto odejmuje opłaty i korekty Allegro w kwotach brutto (wcześniej zawsze netto).
+- Częściowy zwrot pieniędzy za zestaw „2 x” nie obniża już kosztu towaru o połowę.
+- Suma opłat Allegro zachowuje znak, gdy uznania przewyższają koszty.
+- Pobieranie zamówień i opłat dzieli przepełnione okno czasowe zamiast gubić wpisy ponad 10 000.
+- Import reklam rozpoznaje kwoty ze spacją jako separatorem tysięcy („1 234,56 PLN”); nieczytelna kwota przerywa import z numerem wiersza zamiast zapisać 0.
+
+### Zmieniono
+
+- Konto Allegro usunięte z ProfitOS można ponownie dodać w tej samej przestrzeni; przypisanie do innej przestrzeni nadal jest blokowane.
+- Synchronizacja ofert pobiera cały katalog sprzedawcy i od razu zakłada brakujące karty produktów, ale tylko z ofert aktywnych. Stany liczone są w sztukach (z mnożnikiem zestawu), a nieznany stan pokazuje się jako „Brak danych” zamiast 0.
+
 ## [1.2.0] – 2026-11-07
 
 ### Bezpieczeństwo

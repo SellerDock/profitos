@@ -155,12 +155,25 @@ def test_reconnect_after_deletion_respects_deployment_mode(db_session, monkeypat
     account = service.upsert_account_from_profile(1, profile, tokens)
     claim = db_session.query(AllegroAccountClaim).filter_by(allegro_user_id="reconnect-test").first()
     assert (claim is not None) == (mode == "hosted")
+    assert service.upsert_account_from_profile(1, profile, tokens).id == account.id
+    with pytest.raises(ValueError, match="przypisane do tej integracji"):
+        service.upsert_account_from_profile(1, {"id": "other-login"}, tokens, account)
+    db_session.rollback()
+    if mode == "hosted":
+        with pytest.raises(ValueError, match="wcześniej dodane"):
+            service.upsert_account_from_profile(99999, profile, tokens)
+        db_session.rollback()
     db_session.delete(account)
     db_session.commit()
     if mode == "hosted":
+        assert claim.account_id is None
         with pytest.raises(ValueError, match="wcześniej dodane"):
-            service.upsert_account_from_profile(1, profile, tokens)
+            service.upsert_account_from_profile(99999, profile, tokens)
+        db_session.rollback()
+        restored = service.upsert_account_from_profile(1, profile, tokens)
+        assert claim.account_id == restored.id
         db_session.delete(claim)
+        db_session.delete(restored)
     else:
         legacy = AllegroAccountClaim(allegro_user_id="reconnect-test", tenant_id=1, account_id=None)
         db_session.add(legacy)

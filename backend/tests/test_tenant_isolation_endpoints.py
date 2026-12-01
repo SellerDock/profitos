@@ -685,6 +685,7 @@ def test_settings_read_and_write_are_tenant_scoped(two_tenants, path, payload_a,
 def test_stock_auto_import_only_current_tenant(two_tenants, monkeypatch):
     from app.api import stock
     from app.models.raw_data import StockLevel
+    from app.services.import_service import OfferSyncResult
 
     db = two_tenants.db
     account_b = db.get(Account, two_tenants.t2_account_id)
@@ -693,16 +694,22 @@ def test_stock_auto_import_only_current_tenant(two_tenants, monkeypatch):
     db.add(StockLevel(tenant_id=account_a.tenant_id, sku_id=two_tenants.t1_sku_id, quantity=17, updated_by='manual'))
     db.commit()
     calls = []
-    monkeypatch.setattr(stock.ImportService, 'sync_offers_only', lambda self, account_id: calls.append(account_id) or 0)
+    def sync_offers(_service, account_id):
+        calls.append(account_id)
+        return OfferSyncResult(offers=0, sku_keys=set(), products_added=0, offers_without_sku=0, stock_levels_added=0)
+
+    monkeypatch.setattr(stock.ImportService, 'sync_offers_only', sync_offers)
     try:
+        forbidden = two_tenants.client_t2.post(f'/api/v1/accounts/{account_a.id}/disconnect')
+        assert forbidden.status_code == 404
         response = two_tenants.client_t2.post('/api/v1/stock/auto-import')
         assert response.status_code == 200
         assert calls == [two_tenants.t2_account_id]
         db.expire_all()
+        assert account_a.access_token == 'test-token'
         foreign_stock = db.query(StockLevel).filter_by(sku_id=two_tenants.t1_sku_id).one()
         assert (foreign_stock.tenant_id, foreign_stock.quantity, foreign_stock.updated_by) == (account_a.tenant_id, 17, 'manual')
-        row = db.query(StockLevel).filter_by(sku_id=two_tenants.t2_sku_id).one()
-        assert row.tenant_id == account_b.tenant_id
+        assert db.query(StockLevel).filter_by(sku_id=two_tenants.t2_sku_id).first() is None
     finally:
         db.query(StockLevel).filter(StockLevel.sku_id.in_([two_tenants.t1_sku_id, two_tenants.t2_sku_id])).delete(synchronize_session=False)
         db.commit()

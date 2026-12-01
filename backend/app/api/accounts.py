@@ -51,3 +51,16 @@ def delete_account(account_id: int, scope: TenantScope = Depends(get_scope)):
     ).delete(synchronize_session=False)
     scope.db.delete(account)
     scope.db.commit()
+
+
+@router.post("/{account_id}/disconnect", status_code=204)
+def disconnect_account(account_id: int, scope: TenantScope = Depends(get_scope)):
+    account = scope.db.get(Account, account_id)
+    scope.assert_owns(account)
+    # Issue the update even if the loaded values were already empty.
+    scope.db.query(Account).filter(Account.id == account_id).update({
+        Account.access_token: None,
+        Account.refresh_token: None,
+        Account.token_expires_at: None,
+    })
+    scope.db.commit()

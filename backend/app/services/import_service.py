@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -24,7 +25,8 @@ from app.models.raw_data import (
 )
 from app.models.sku import SkuMaster
 from app.services.allegro import AllegroService
-from app.services.sku_import import auto_import_from_orders
+from app.services.sku_import import auto_import_from_offers, auto_import_from_orders
+from app.services.stock_aggregation import allegro_quantities
 
 # Codes we spotted in debug endpoint that lacked labels — log them on first fetch
 _WATCH_CODES = {"PAD", "PBL", "DHR", "PB2", "PTR", "SUM", "DTR", "ITR"}
@@ -91,6 +93,15 @@ def _is_smart_order(row: dict) -> bool:
     return row.get("delivery_is_smart") is True
 
 
+@dataclass
+class OfferSyncResult:
+    offers: int
+    sku_keys: set[str]
+    products_added: int
+    offers_without_sku: int
+    stock_levels_added: int
+
+
 class SyncResult:
     def __init__(
         self,
@@ -150,7 +161,7 @@ class ImportService:
             orders_count = self._sync_orders(account_id, tenant_id, date_from, date_to)
             billing_count = self._sync_billing(account_id, tenant_id, date_from, date_to)
             self._remove_replaced_smart_estimates(account_id, tenant_id)
-            offers_count = self._sync_offers(account_id, tenant_id)
+            offers_count = self._sync_offers(account_id, tenant_id).offers
             customer_returns_count = self._sync_customer_returns(account_id, tenant_id, date_from, date_to)
             payment_refunds_count = self._sync_payment_refunds(account_id, tenant_id, date_from, date_to)
             order_events_count = self._sync_order_events(account_id, tenant_id)
@@ -189,7 +200,7 @@ class ImportService:
 
     # ── Private sync methods ───────────────────────────────────────────────
 
-    def sync_offers_only(self, account_id: int) -> int:
+    def sync_offers_only(self, account_id: int) -> OfferSyncResult:
         account = self.db.get(Account, account_id)
         if not account:
             raise ValueError(f"Account {account_id} not found")
@@ -653,8 +664,15 @@ class ImportService:
         self.db.commit()
         return len(rows)
 
-    def _sync_offers(self, account_id: int, tenant_id: int) -> int:
+    def _sync_offers(self, account_id: int, tenant_id: int) -> OfferSyncResult:
         rows = self.allegro.get_all_offers(account_id)
+        sku_by_offer = {row["offer_id"]: _normalize_sku(row["sku"]) for row in rows}
+        # Product cards are created only from active offers; ended and draft offers are
+        # kept in offers_cache but must not flood the catalog (owner decision 2026-12-01).
+        active_offer_ids = [
+            row["offer_id"] for row in rows
+            if row.get("active", row.get("stock_available") is not None)
+        ]
         now = _now()
         self.db.execute(
             text("""
@@ -664,14 +682,14 @@ class ImportService:
             """),
             {"tenant_id": tenant_id, "account_id": account_id, "synced_at": now},
         )
-        if rows:
+        for offset in range(0, len(rows), 1000):
             stmt = pg_insert(OfferCache).values(
                 [
                     {
                         "offer_id": r["offer_id"],
                         "tenant_id": tenant_id,
                         "account_id": account_id,
-                        "sku": _normalize_sku(r["sku"]),
+                        "sku": sku_by_offer[r["offer_id"]],
                         "name": r["name"],
                         "price": Decimal(str(r["price"])) if r["price"] else None,
                         "vat_rate": Decimal(str(r["vat_rate"])) if r.get("vat_rate") else None,
@@ -680,7 +698,7 @@ class ImportService:
                         "ean": r.get("ean"),
                         "synced_at": now,
                     }
-                    for r in rows
+                    for r in rows[offset:offset + 1000]
                 ]
             )
             stmt = stmt.on_conflict_do_update(
@@ -688,7 +706,7 @@ class ImportService:
                 set_={
                     "sku": stmt.excluded.sku,
                     "name": stmt.excluded.name,
-                    "price": stmt.excluded.price,
+                    "price": func.coalesce(stmt.excluded.price, OfferCache.price),
                     "vat_rate": stmt.excluded.vat_rate,
                     "stock_available": stmt.excluded.stock_available,
                     "ean": func.coalesce(stmt.excluded.ean, OfferCache.ean),
@@ -696,23 +714,22 @@ class ImportService:
                 },
             )
             self.db.execute(stmt)
-        self._sync_stock_from_offer_cache(tenant_id)
+        products = auto_import_from_offers(
+            account_id, self.db, offer_ids=active_offer_ids, commit=False,
+        )
+        self.db.flush()
+        stock = self._sync_stock_from_offer_cache(tenant_id)
         self.db.commit()
-        return len(rows)
+        return OfferSyncResult(
+            offers=len(rows),
+            sku_keys={sku for sku in sku_by_offer.values() if sku is not None},
+            products_added=products.added,
+            offers_without_sku=products.no_sku,
+            stock_levels_added=stock["added"],
+        )
 
     def _sync_stock_from_offer_cache(self, tenant_id: int) -> dict:
-        rows = self.db.execute(
-            text("""
-                SELECT sku, COALESCE(SUM(stock_available), 0) AS quantity
-                FROM offers_cache
-                WHERE tenant_id = :tenant_id
-                  AND sku IS NOT NULL
-                  AND stock_available IS NOT NULL
-                GROUP BY sku
-            """),
-            {"tenant_id": tenant_id},
-        ).fetchall()
-        quantity_by_sku = {row.sku: int(row.quantity) for row in rows}
+        quantity_by_sku = allegro_quantities(self.db, tenant_id)
         if not quantity_by_sku:
             return {"added": 0, "updated": 0, "skipped": 0}
 

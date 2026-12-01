@@ -533,6 +533,7 @@ class ProductDetail:
     subscription_cost: str         # SB*/SH*/ST*/ILF/ABO (allocated)
     refund_commission: str         # REF — positive
     fulfillment: str               # SHIPMENT_SURCHARGE
+    total_allegro: str
     total_allegro_net: str
     fulfillment_base_cost: str
     fulfillment_storage_cost: str
@@ -1079,7 +1080,7 @@ class DashboardEngine:
             + protect_cost + local_cost + subscription_cost
             + fulfillment
         )  # all negative; shipping_passthrough_cost excluded (buyer-paid passthrough)
-        total_allegro = abs(total_allegro_signed)
+        total_allegro = Decimal("0") - total_allegro_signed  # keep sign: credits may outweigh costs
         total_allegro_net = _gross_to_net_23(total_allegro)
 
         return PnLSummary(
@@ -1566,7 +1567,7 @@ class DashboardEngine:
                 + protect_alloc + local_alloc + subscription_alloc
                 + fulfillment_val + fulfillment_alloc
             )
-            total_allegro = abs(total_allegro_signed)
+            total_allegro = Decimal("0") - total_allegro_signed  # keep sign: credits may outweigh costs
             total_allegro_net = _gross_to_net_23(total_allegro)
             encrypted_cost = None
             if r["cost_ciphertext"] and r["cost_nonce"]:
@@ -1958,7 +1959,7 @@ class DashboardEngine:
             + protect_alloc + local_alloc + subscription_alloc
             + fulfillment + fulfillment_alloc
         )
-        total_allegro_net = _gross_to_net_23(abs(total_allegro_signed))
+        total_allegro_net = _gross_to_net_23(Decimal("0") - total_allegro_signed)
         return ProductDetail(
             sku_id=int(meta["sku_id"]),
             sku_key=sku_key,
@@ -2001,6 +2002,7 @@ class DashboardEngine:
             fulfillment_subscription_cost=_s(abs(fulfillment_subs_alloc)),
             fulfillment_other_cost=_s(abs(fulfillment_other_alloc)),
             fulfillment=_s(abs(fulfillment + fulfillment_alloc)),
+            total_allegro=_s(Decimal("0") - total_allegro_signed),
             total_allegro_net=_s(total_allegro_net),
             returns_revenue=_s(sku_returns_goods_value),
             returns_revenue_net=_s(sku_returns_goods_value_net),
@@ -2509,20 +2511,10 @@ def _neutral_full_refund_orders_ctes(account_id: int | None) -> str:
                         0
                     )
                 )::integer AS refunded_units,
-                -- "2 x ..." bundle SKUs: a partial (sub-unit) AMOUNT refund left over after
-                -- whole-unit refunds are removed above is treated as half the bundle's cost
-                -- (one of the two items), not a full unit and not zero.
-                CASE
-                    WHEN eoi.sku ILIKE '2 x %'
-                         AND eoi.unit_price > 0
-                         AND COALESCE(SUM(pri.value_amount) FILTER (WHERE pri.refund_type <> 'QUANTITY'), 0) > 0
-                         AND (
-                             COALESCE(SUM(pri.value_amount) FILTER (WHERE pri.refund_type <> 'QUANTITY'), 0)
-                             - FLOOR(COALESCE(SUM(pri.value_amount) FILTER (WHERE pri.refund_type <> 'QUANTITY'), 0) / eoi.unit_price) * eoi.unit_price
-                         ) > 0.01
-                    THEN 0.5::numeric
-                    ELSE 0::numeric
-                END AS cost_discount_units,
+                -- A partial money refund is not a return of goods: it never reduces the
+                -- cost of goods sold (the former "2 x" half-cost rule was removed, see
+                -- audit 2026-11-13 #5). Column kept for the downstream aggregation.
+                0::numeric AS cost_discount_units,
                 LEAST(
                     eoi.unit_price * eoi.quantity,
                     GREATEST(

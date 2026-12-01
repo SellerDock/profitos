@@ -7,6 +7,7 @@ import { useFinancialVault } from '../context/FinancialVaultContext'
 import { useFinancialDisplayMode } from '../context/FinancialDisplayModeContext'
 import { decryptCost } from '../crypto/financialVault'
 import { yieldToBrowser } from '../utils/browserYield'
+import { summarizeOrderCosts } from '../utils/costCompleteness'
 import {
   f, num as n, pln as plnFmt, costPln, grossToNet23, grossToNetByRate,
   visibleUnitCost, vatMoney as vatMoneyFmt,
@@ -147,12 +148,12 @@ function OrderDetail({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bo
               </div>
               <div className="flex items-center justify-between px-3 py-2 bg-slate-800/40">
                 <span className="text-slate-200 font-semibold">{profitLabel(isVatPayer)}</span>
-                <span className={`font-bold tabular-nums ${profitClass(order.profit_net)}`}>{pln(order.profit_net)}</span>
+                <span className={`font-bold tabular-nums ${profitClass(order.profit_net)}`}>{order.profit_net == null ? 'brak kosztu' : pln(order.profit_net)}</span>
               </div>
-              {order.margin_pct !== null && (
+              {(order.margin_pct !== null || order.profit_net === null) && (
                 <div className="flex items-center justify-between px-3 py-1.5 text-slate-500">
                   <span>Marża</span>
-                  <span className="tabular-nums">{f(order.margin_pct, 2)}%</span>
+                  <span className="tabular-nums">{order.profit_net === null ? 'brak kosztu' : `${f(order.margin_pct, 2)}%`}</span>
                 </div>
               )}
             </div>
@@ -238,12 +239,12 @@ function OrderCard({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bool
       <div className="mt-3 flex items-end justify-between gap-3 border-t border-slate-800 pt-3">
         <div>
           <p className="text-[11px] text-slate-500">{profitLabel(isVatPayer)}</p>
-          <p className={`text-xl font-bold tabular-nums ${profitClass(order.profit_net)}`}>{pln(order.profit_net)}</p>
+          <p className={`text-xl font-bold tabular-nums ${profitClass(order.profit_net)}`}>{order.profit_net == null ? 'brak kosztu' : pln(order.profit_net)}</p>
         </div>
         <div className="text-right">
           <p className="text-[11px] text-slate-500">Marża</p>
           <p className={`text-sm font-semibold tabular-nums ${profitClass(order.profit_net)}`}>
-            {order.margin_pct !== null ? `${f(order.margin_pct, 1)}%` : '—'}
+            {order.profit_net === null ? 'brak kosztu' : order.margin_pct !== null ? `${f(order.margin_pct, 1)}%` : '—'}
           </p>
         </div>
       </div>
@@ -329,7 +330,7 @@ export default function Orders() {
       for (let orderIndex = 0; orderIndex < orders.length; orderIndex += 1) {
         if (cancelled) return
         const order = orders[orderIndex]
-        let cogs = 0
+        const itemCosts: { cogs: number | null; isUnmapped: boolean }[] = []
         const revenueNet = Number(order.revenue_net ?? order.revenue)
         const items = []
         for (let itemIndex = 0; itemIndex < order.items.length; itemIndex += 1) {
@@ -340,21 +341,22 @@ export default function Orders() {
             : await decryptCost(vault.key!, item.encrypted_cost)
           const unitCostForMode = unitCost == null ? null : visibleUnitCost(unitCost, item.vat_rate, isVatPayer)
           const itemCogs = unitCostForMode == null ? null : unitCostForMode * item.quantity
-          if (itemCogs != null) cogs += itemCogs
+          itemCosts.push({ cogs: itemCogs, isUnmapped: item.sku_id == null })
           items.push({
             ...item,
             cost_per_unit: unitCostForMode == null ? undefined : String(unitCostForMode),
             cogs: itemCogs == null ? null : String(itemCogs),
           } as any)
         }
+        const { cogs, missingCostItems } = summarizeOrderCosts(itemCosts)
         const revenueBase = isVatPayer ? revenueNet : Number(order.revenue)
         // Allegro billing amounts are gross; the net/gross switch decides what is shown,
         // so profit never mixes a gross revenue with a net cost (see Dashboard's vatMoney).
         const costsTotalNet = grossToNet23(order.costs_total)
         const smartCostNet = grossToNet23(order.smart_cost)
         const costsTotalBase = isVatPayer ? costsTotalNet : Number(order.costs_total)
-        const profit = revenueBase - cogs - costsTotalBase
-        const margin = revenueBase > 0 ? (profit / revenueBase) * 100 : null
+        const profit = missingCostItems > 0 ? null : revenueBase - cogs - costsTotalBase
+        const margin = profit != null && revenueBase > 0 ? (profit / revenueBase) * 100 : null
         next.push({
           ...order,
           items,
@@ -362,7 +364,8 @@ export default function Orders() {
           costs_total_net: String(costsTotalNet),
           smart_cost_net: String(smartCostNet),
           cogs: String(cogs),
-          profit_net: String(profit),
+          profit_net: profit == null ? null : String(profit),
+          missing_cost_items: missingCostItems,
           margin_pct: margin == null ? null : String(margin),
         })
         if ((orderIndex + 1) % 5 === 0) await yieldToBrowser()
@@ -387,8 +390,9 @@ export default function Orders() {
     cogs:        acc.cogs        + Number(o.cogs),
     costs_total: acc.costs_total + (isVatPayer ? n((o as any).costs_total_net) : Number(o.costs_total)),
     smart_cost:  acc.smart_cost  + (isVatPayer ? n((o as any).smart_cost_net) : Number(o.smart_cost ?? 0)),
-    profit_net:  acc.profit_net  + Number(o.profit_net),
-  }), { revenue: 0, cogs: 0, costs_total: 0, smart_cost: 0, profit_net: 0 })
+    profit_net:  acc.profit_net  + (o.profit_net == null ? 0 : Number(o.profit_net)),
+    missing_orders: acc.missing_orders + (o.profit_net == null ? 1 : 0),
+  }), { revenue: 0, cogs: 0, costs_total: 0, smart_cost: 0, profit_net: 0, missing_orders: 0 })
 
   return (
     <div className="space-y-4">
@@ -443,6 +447,7 @@ export default function Orders() {
             <p className={`text-xl font-bold tabular-nums mt-1 ${profitClass(String(totals.profit_net))}`}>
               {pln(String(totals.profit_net))}
             </p>
+            {totals.missing_orders > 0 && <p className="text-xs text-slate-400 mt-1">Nie obejmuje zamówień bez kosztu zakupu: {totals.missing_orders}</p>}
           </div>
         </div>
       )}
@@ -519,9 +524,9 @@ export default function Orders() {
                     <td className="px-3 py-2.5 text-right tabular-nums text-orange-400/80" title={vatMoney(o.smart_cost, { isVatPayer }).title}>
                       {vatMoney(o.smart_cost, { net: (o as any).smart_cost_net, isVatPayer, sign: 'minus' }).text}
                     </td>
-                    <td className={`px-3 py-2.5 text-right tabular-nums font-semibold ${profitClass(o.profit_net)}`}>{pln(o.profit_net)}</td>
+                    <td className={`px-3 py-2.5 text-right tabular-nums font-semibold ${profitClass(o.profit_net)}`}>{o.profit_net == null ? 'brak kosztu' : pln(o.profit_net)}</td>
                     <td className={`px-3 py-2.5 text-right tabular-nums ${profitClass(o.profit_net)}`}>
-                      {o.margin_pct !== null ? `${f(o.margin_pct, 1)}%` : '—'}
+                      {o.profit_net === null ? 'brak kosztu' : o.margin_pct !== null ? `${f(o.margin_pct, 1)}%` : '—'}
                     </td>
                   </tr>
                   {isOpen && (

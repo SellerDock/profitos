@@ -51,9 +51,27 @@ _EXPECTED_HEADERS = {
 }
 
 
+_THOUSAND_SEPS = (" ", "\u00a0", "\u202f")
+_EMPTY_PLACEHOLDERS = {"-", "\u2013", "\u2014", "n/a", "brak"}
+
+
 def _strip_pln(value: str) -> str:
-    """Remove 'PLN' suffix, strip whitespace, replace comma decimal separator."""
-    return value.replace("PLN", "").replace("%", "").replace(",", ".").strip()
+    """Remove thousand separators, 'PLN' suffix and %, replace comma decimal separator."""
+    text = str(value)
+    for sep in _THOUSAND_SEPS:
+        text = text.replace(sep, "")
+    text = text.replace("PLN", "").replace("%", "").strip()
+    # Placeholders Allegro exports use for "no value" (e.g. ROAS without sales).
+    if text.lower() in _EMPTY_PLACEHOLDERS:
+        return ""
+    # Both separators present: the one that comes last is the decimal separator.
+    if "." in text and "," in text:
+        if text.rfind(",") > text.rfind("."):
+            text = text.replace(".", "")
+        else:
+            text = text.replace(",", "")
+    text = text.replace(",", ".")
+    return text.strip()
 
 
 def _parse_decimal(value: str) -> Decimal:
@@ -62,8 +80,8 @@ def _parse_decimal(value: str) -> Decimal:
         return Decimal("0")
     try:
         return Decimal(cleaned)
-    except InvalidOperation:
-        return Decimal("0")
+    except InvalidOperation as e:
+        raise ValueError(f"nieprawidłowa kwota '{value}'") from e
 
 
 def _parse_int(value: str) -> int:
@@ -72,8 +90,8 @@ def _parse_int(value: str) -> int:
         return 0
     try:
         return int(cleaned)
-    except (ValueError, TypeError):
-        return 0
+    except (ValueError, TypeError) as e:
+        raise ValueError(f"nieprawidłowa liczba całkowita '{value}'") from e
 
 
 def _header_key(value: str) -> str:
@@ -175,7 +193,7 @@ def _rows_to_records(
     records: list[dict] = []
     unmatched: list[str] = []
 
-    for raw in rows:
+    for row_index, raw in enumerate(rows, start=2):
         # Normalise keys (strip whitespace); skip None keys (extra columns past header in CSV)
         row = {
             k.strip(): (v.strip() if isinstance(v, str) else str(v) if v is not None else "")
@@ -198,16 +216,19 @@ def _rows_to_records(
             logger.warning("Skipping row with unparseable date '%s': %s", period_str, e)
             continue
 
-        cost = _first_decimal(row, "Koszt brutto", "Koszt brutto PLN", "Koszt(PLN)")
-        cpc = _parse_decimal(row.get("CPC(PLN)", "0"))
-        ctr_raw = row.get("CTR", "0")
-        ctr = _parse_decimal(ctr_raw) / Decimal("100") if "%" in ctr_raw else _parse_decimal(ctr_raw)
-        roas = _parse_decimal(row.get("ROAS(PLN)", "0"))
-        impressions = _parse_int(row.get("Wyświetlenia", "0"))
-        clicks = _parse_int(row.get("Kliknięcia", "0"))
-        interest = _parse_int(row.get("Zainteresowanie", "0"))
-        units_sold = _parse_int(row.get("Liczba sprzedanych sztuk", "0"))
-        sales_value = _parse_decimal(row.get("Wartość sprzedaży(PLN)", "0"))
+        try:
+            cost = _first_decimal(row, "Koszt brutto", "Koszt brutto PLN", "Koszt(PLN)")
+            cpc = _parse_decimal(row.get("CPC(PLN)", "0"))
+            ctr_raw = row.get("CTR", "0")
+            ctr = _parse_decimal(ctr_raw) / Decimal("100") if "%" in ctr_raw else _parse_decimal(ctr_raw)
+            roas = _parse_decimal(row.get("ROAS(PLN)", "0"))
+            impressions = _parse_int(row.get("Wyświetlenia", "0"))
+            clicks = _parse_int(row.get("Kliknięcia", "0"))
+            interest = _parse_int(row.get("Zainteresowanie", "0"))
+            units_sold = _parse_int(row.get("Liczba sprzedanych sztuk", "0"))
+            sales_value = _parse_decimal(row.get("Wartość sprzedaży(PLN)", "0"))
+        except ValueError as e:
+            raise ValueError(f"Wiersz {row_index}: {e}") from e
 
         if offer_id and offer_id not in known_offer_ids:
             if offer_id not in unmatched:
@@ -275,13 +296,16 @@ def upload_ads_import(
     ).fetchall()
     known_offer_ids = {r[0] for r in known_offers_rows}
 
-    records, unmatched_offers = _rows_to_records(
-        raw_rows,
-        account_id=account_id,
-        filename=filename,
-        known_offer_ids=known_offer_ids,
-        tenant_id=scope.tenant_id,
-    )
+    try:
+        records, unmatched_offers = _rows_to_records(
+            raw_rows,
+            account_id=account_id,
+            filename=filename,
+            known_offer_ids=known_offer_ids,
+            tenant_id=scope.tenant_id,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     if not records:
         return {

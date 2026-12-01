@@ -109,6 +109,7 @@ function SettingsModal({ current, onSave, onClose }: {
 }) {
   const [critical, setCritical] = useState(String(current.threshold_critical))
   const [warning, setWarning]   = useState(String(current.threshold_warning))
+  const [aggregation, setAggregation] = useState(current.stock_aggregation ?? 0)
   const [error, setError]       = useState<string | null>(null)
 
   function handleSave() {
@@ -123,7 +124,7 @@ function SettingsModal({ current, onSave, onClose }: {
       return
     }
     setError(null)
-    onSave({ threshold_critical: c, threshold_warning: w })
+    onSave({ threshold_critical: c, threshold_warning: w, stock_aggregation: aggregation })
   }
 
   return (
@@ -132,7 +133,7 @@ function SettingsModal({ current, onSave, onClose }: {
       <div className="relative z-10 w-80 rounded-xl border border-slate-700 bg-slate-900 shadow-2xl p-5">
         {/* Header */}
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-sm font-semibold text-white">Ustawienia progów</h3>
+          <h3 className="text-sm font-semibold text-white">Ustawienia magazynu</h3>
           <button onClick={onClose} className="text-slate-500 hover:text-slate-300 transition-colors">
             <X size={16} />
           </button>
@@ -175,6 +176,18 @@ function SettingsModal({ current, onSave, onClose }: {
           </label>
         </div>
 
+        <label className="mt-4 block space-y-1.5 text-sm text-slate-300">
+          <span>Stan kilku ofert tego samego SKU</span>
+          <select
+            value={aggregation}
+            onChange={e => setAggregation(e.target.value === '1' ? 1 : 0)}
+            className="w-full rounded border border-slate-600 bg-slate-800 px-2 py-1 text-sm text-white"
+          >
+            <option value={0}>Wspólny zapas – największy stan</option>
+            <option value={1}>Rozdzielony zapas – suma stanów</option>
+          </select>
+        </label>
+
         {error && <p className="mt-3 text-xs text-red-400">{error}</p>}
 
         <div className="flex justify-end gap-2 mt-5">
@@ -199,18 +212,18 @@ function SettingsModal({ current, onSave, onClose }: {
 // ── Inline editable quantity cell ─────────────────────────────────────────────
 function QuantityCell({ row, onSave }: { row: StockRow; onSave: (skuId: number, qty: number) => void }) {
   const [editing, setEditing] = useState(false)
-  const [value, setValue]     = useState(String(row.quantity))
+  const [value, setValue]     = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
 
   function startEdit() {
-    setValue(String(row.quantity))
+    setValue(row.quantity_known === false ? '' : String(row.quantity))
     setEditing(true)
     setTimeout(() => inputRef.current?.select(), 0)
   }
 
   function commit() {
     const n = parseInt(value, 10)
-    if (!isNaN(n) && n >= 0 && n !== row.quantity) onSave(row.sku_id, n)
+    if (!isNaN(n) && n >= 0 && (row.quantity_known === false || n !== row.quantity)) onSave(row.sku_id, n)
     setEditing(false)
   }
 
@@ -238,7 +251,7 @@ function QuantityCell({ row, onSave }: { row: StockRow; onSave: (skuId: number, 
   return (
     <button onClick={startEdit} title="Kliknij aby edytować" className="flex items-center justify-end gap-1.5 w-full group">
       <span className="text-sm font-medium tabular-nums text-white group-hover:text-blue-300 transition-colors">
-        {row.quantity.toLocaleString('pl-PL')}
+        {row.quantity_known === false ? 'Brak danych' : row.quantity.toLocaleString('pl-PL')}
       </span>
       {row.updated_by === 'manual'
         ? <User size={10} className="text-slate-500 group-hover:text-blue-400 shrink-0" />
@@ -255,6 +268,7 @@ function AllegroStockToggle({ row, onChange }: { row: StockRow; onChange: (syncF
       <input
         type="checkbox"
         checked={disabled}
+        disabled={!disabled && row.quantity_known === false}
         onChange={e => onChange(!e.target.checked)}
         className="h-4 w-4 rounded border-slate-600 bg-slate-800 text-blue-500 focus:ring-blue-500 focus:ring-offset-0"
       />
@@ -268,7 +282,7 @@ function StockCard({ row, crit, warn, onUpdate }: {
   row: StockRow
   crit: number
   warn: number
-  onUpdate: (args: { skuId: number; quantity: number; syncFromAllegro?: boolean }) => void
+  onUpdate: (args: { skuId: number; quantity?: number; syncFromAllegro?: boolean }) => void
 }) {
   return (
     <div className="rounded-xl border border-slate-700/60 bg-slate-800/40 p-4">
@@ -289,7 +303,7 @@ function StockCard({ row, crit, warn, onUpdate }: {
           <p className="text-[11px] text-slate-500 mb-1">Źródło stanu</p>
           <AllegroStockToggle
             row={row}
-            onChange={syncFromAllegro => onUpdate({ skuId: row.sku_id, quantity: row.quantity, syncFromAllegro })}
+            onChange={syncFromAllegro => onUpdate({ skuId: row.sku_id, syncFromAllegro })}
           />
         </div>
       </div>
@@ -365,14 +379,14 @@ export default function Stock() {
   const connectedAccounts = accounts.filter(a => a.is_connected)
   const selectedAccountName = connectedAccounts.find(a => a.id === selectedAccountId)?.name
 
-  const { data: settings = { threshold_critical: 14, threshold_warning: 30 } } = useQuery({
+  const { data: settings = { threshold_critical: 14, threshold_warning: 30, stock_aggregation: 0 } } = useQuery({
     queryKey: ['stock-settings'],
     queryFn: stockApi.getSettings,
     staleTime: Infinity,
   })
 
   const updateMutation = useMutation({
-    mutationFn: ({ skuId, quantity, syncFromAllegro }: { skuId: number; quantity: number; syncFromAllegro?: boolean }) =>
+    mutationFn: ({ skuId, quantity, syncFromAllegro }: { skuId: number; quantity?: number; syncFromAllegro?: boolean }) =>
       stockApi.update(skuId, { quantity, sync_from_allegro: syncFromAllegro }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['stock'] }),
   })
@@ -381,7 +395,8 @@ export default function Stock() {
     mutationFn: stockApi.autoImport,
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['stock'] })
-      alert(`Auto-import zakończony. Pobrano ${data.imported} ofert z ${data.accounts} kont Allegro. Dodano ${data.added} brakujących SKU.`)
+      qc.invalidateQueries({ queryKey: ['products-manage'] })
+      alert(`Oferty pobrane z Allegro: ${data.imported}. Unikalne SKU: ${data.unique_skus}. Nowe karty produktów: ${data.products_added}. Oferty bez SKU: ${data.offers_without_sku}.`)
     },
   })
 
@@ -389,6 +404,7 @@ export default function Stock() {
     mutationFn: stockApi.updateSettings,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['stock-settings'] })
+      qc.invalidateQueries({ queryKey: ['stock'] })
       setSettingsOpen(false)
     },
   })
@@ -447,7 +463,7 @@ export default function Stock() {
           <button
             onClick={() => setSettingsOpen(true)}
             className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-400 hover:text-slate-200 text-sm transition-colors"
-            title="Ustawienia progów"
+            title="Ustawienia magazynu"
           >
             <Settings size={14} />
             <span className="hidden sm:inline">Ustawienia</span>
@@ -565,7 +581,6 @@ export default function Stock() {
                       row={row}
                       onChange={syncFromAllegro => updateMutation.mutate({
                         skuId: row.sku_id,
-                        quantity: row.quantity,
                         syncFromAllegro,
                       })}
                     />

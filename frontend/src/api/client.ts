@@ -83,6 +83,7 @@ export interface AccountCreate {
 export const accountsApi = {
   list: () => api.get<Account[]>('/accounts/').then(r => r.data),
   create: (data: AccountCreate) => api.post<Account>('/accounts/', data).then(r => r.data),
+  disconnect: (id: number) => api.post(`/accounts/${id}/disconnect`),
   delete: (id: number) => api.delete(`/accounts/${id}`),
 }
 
@@ -448,6 +449,7 @@ export const adminApi = {
 }
 
 export interface PnLSummary {
+  missing_cost_rows?: number; cost_coverage_pct?: string | null
   period_label: string; date_from: string; date_to: string
   revenue_gross: string; revenue_net: string; sales_gross_value: string; sales_net_value: string
   buyer_shipping_revenue: string; buyer_shipping_revenue_net: string; units_sold: number; orders_count: number
@@ -558,6 +560,7 @@ export interface ProductDetail {
   fulfillment_subscription_cost: string // OFM (proportional)
   fulfillment_other_cost: string      // SHIPMENT_SURCHARGE + remaining OF* (proportional)
   fulfillment: string                 // all fulfillment codes
+  total_allegro: string
   total_allegro_net: string
   // Returns / placeholders
   returns_revenue: string; returns_revenue_net: string; returns_goods_value: string; returns_goods_value_net: string; returns_count: number; returns_units: number; returns_refund_value: string
@@ -762,14 +765,16 @@ export const productsApi = {
 // ── Stock ─────────────────────────────────────────────────────────────────────
 export interface StockRow {
   sku_id: number; sku_key: string; name: string
-  quantity: number; updated_at: string | null; updated_by: string; sync_from_allegro: boolean
+  quantity: number; quantity_known?: boolean; updated_at: string | null; updated_by: string; sync_from_allegro: boolean
   sold_15d: number; sold_30d: number; sold_90d: number
   avg_daily: number; days_left: number | null
 }
-export interface StockSettings { threshold_critical: number; threshold_warning: number }
-export interface StockUpdatePayload { quantity: number; sync_from_allegro?: boolean }
+export interface StockSettings { threshold_critical: number; threshold_warning: number; stock_aggregation: 0 | 1 }
+export interface StockUpdatePayload { quantity?: number; sync_from_allegro?: boolean }
 export interface StockUpdateResult { sku_id: number; quantity: number; updated_by: string; updated_at: string; sync_from_allegro: boolean }
-export interface StockAutoImportResult { added: number; imported: number; accounts: number }
+export interface StockAutoImportResult {
+  added: number; imported: number; unique_skus: number; accounts: number; products_added: number; offers_without_sku: number
+}
 export const stockApi = {
   list: (accountId?: unknown) => {
     const id = typeof accountId === 'number' ? accountId : undefined
@@ -801,6 +806,7 @@ export interface RecentOrder {
   revenue: string; cogs: string | null; costs_total: string; smart_cost: string
   revenue_net: string; costs_total_net?: string; smart_cost_net?: string
   profit_net: string | null; margin_pct: string | null
+  missing_cost_items?: number
   costs: OrderCostBreakdown[]
   entries_count: number; exact_match_count: number
 }

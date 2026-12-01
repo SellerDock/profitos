@@ -79,6 +79,8 @@ def allegro_callback(
         tenant_id = transaction["tenant_id"]
         account_id = transaction["account_id"]
         account = db.get(Account, account_id) if account_id is not None else None
+        if account_id is not None and account is None:
+            raise ValueError("Integracja Allegro została usunięta. Odśwież ustawienia.")
         if account is not None and account.tenant_id != tenant_id:
             raise ValueError("OAuth state account does not belong to tenant")
         token_data = service.exchange_code_for_tokens(code, settings.ALLEGRO_REDIRECT_URI, account)

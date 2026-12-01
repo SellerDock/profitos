@@ -31,7 +31,7 @@ def test_refresh_token_post_sends_user_agent(monkeypatch):
     account = Account(refresh_token="refresh-token", token_expires_at=None)
 
     class FakeDb:
-        def get(self, model, pk):
+        def get(self, model, pk, **kwargs):
             return account
 
         def commit(self):
