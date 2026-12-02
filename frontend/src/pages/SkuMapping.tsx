@@ -157,7 +157,7 @@ function PatternRow({
     <tr className="border-t border-slate-700/50 hover:bg-slate-700/20">
       <td className={`${tdBase} font-mono text-xs text-sky-300`}>{pattern.pattern_regex}</td>
       <td className={`${tdBase} text-right text-slate-200`}>{parseFloat(pattern.multiplier).toLocaleString('pl-PL')}</td>
-      <td className={`${tdBase} text-slate-400`}>{pattern.description ?? '—'}</td>
+      <td className={`${tdBase} text-slate-400`}>{pattern.description ?? '–'}</td>
       <td className={`${tdBase} text-right text-slate-400`}>{pattern.priority}</td>
       <td className={`${tdBase} text-center`}>
         <span className={pattern.enabled ? 'text-emerald-400' : 'text-slate-500'}>
@@ -466,12 +466,12 @@ export default function SkuMapping() {
             Przykładowe oferty bez dopasowania
           </h3>
           <p className="text-xs text-slate-500 mb-3">
-            Te oferty nie pasują do żadnego aktywnego wzorca — możesz je użyć jako inspirację.
+            Te oferty nie pasują do żadnego aktywnego wzorca – możesz je użyć jako inspirację.
           </p>
           <ul className="space-y-1">
             {unmatchedQ.data.map(o => (
               <li key={o.offer_id} className="flex items-center gap-2 text-sm">
-                <span className="font-mono text-xs text-slate-500 w-36 truncate">{o.sku ?? '—'}</span>
+                <span className="font-mono text-xs text-slate-500 w-36 truncate">{o.sku ?? '–'}</span>
                 <span className="text-slate-300">{o.name}</span>
               </li>
             ))}

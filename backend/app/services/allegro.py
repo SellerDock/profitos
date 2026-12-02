@@ -178,7 +178,7 @@ class AllegroService:
     def refresh_token_if_needed(self, account_id: int) -> Account:
         account = self._get_account(account_id)
         if not account.refresh_token:
-            raise ValueError(f"Account {account_id} has no refresh token — run OAuth first")
+            raise ValueError(f"Account {account_id} has no refresh token – run OAuth first")
         if (
             account.token_expires_at
             and account.token_expires_at > _now() + timedelta(minutes=5)

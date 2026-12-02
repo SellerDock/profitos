@@ -18,7 +18,7 @@ const COMMITMENTS = [
   'Nie mamy klucza zapasowego – jeśli zgubisz hasło sejfu, nie odzyskamy kosztów.',
   'Nie logujemy hasła ani odszyfrowanych kwot; w logach i kopiach zapasowych bazy jest wyłącznie zaszyfrowana treść.',
   'Kod odpowiedzialny za szyfrowanie jest publiczny, wersjonowany i ma jawny odcisk pliku do weryfikacji.',
-  'Zmiana ceny zakupu tworzy nowy zaszyfrowany rekord — historia kosztów także jest szyfrowana, nie zwykłym tekstem.',
+  'Zmiana ceny zakupu tworzy nowy zaszyfrowany rekord – historia kosztów także jest szyfrowana, nie zwykłym tekstem.',
   'Koszt możesz odszyfrować również poza panelem, offline, korzystając z opublikowanego narzędzia.',
 ]
 
@@ -32,7 +32,7 @@ export default function Security() {
         <p className="max-w-3xl text-sm leading-6 text-slate-600">
           Koszty zakupu produktów są szyfrowane na Twoim komputerze. Na serwer {productName()}{' '}
           standardowo trafia zaszyfrowana wersja. Opcjonalna integracja serwerowa jest domyślnie wyłączona; działa dopiero po włączeniu przez administratora i podaniu kodu sejfu przez klienta. Wtedy serwer może odszyfrować koszty podczas obsługi żądania.
-          To najbardziej wrażliwa część danych sprzedawcy, więc traktujemy ją inaczej niż resztę —
+          To najbardziej wrażliwa część danych sprzedawcy, więc traktujemy ją inaczej niż resztę –
           poniżej tłumaczymy, jak to działa i jak możesz to samodzielnie sprawdzić.
         </p>
       </section>
@@ -99,11 +99,11 @@ export default function Security() {
         </div>
         <p className="text-sm leading-6 text-slate-600">
           W aplikacji na Androida możesz opcjonalnie włączyć odblokowanie sejfu odciskiem palca.
-          Opcja jest domyślnie wyłączona — decydujesz sam. Gdy ją włączysz, klucz sejfu jest
+          Opcja jest domyślnie wyłączona – decydujesz sam. Gdy ją włączysz, klucz sejfu jest
           opakowywany kluczem z Android Keystore (StrongBox, jeśli urządzenie go udostępnia,
           albo bezpieczny magazyn TEE) i zapisywany wyłącznie w telefonie;
           każde użycie wymaga potwierdzenia biometrią. Standardowo hasło nie jest wysyłane na serwer.
-          Zmiana biometrii w ustawieniach systemu unieważnia zapis — wtedy włączasz opcję ponownie.
+          Zmiana biometrii w ustawieniach systemu unieważnia zapis – wtedy włączasz opcję ponownie.
           Zapamiętany klucz możesz w każdej chwili usunąć w aplikacji, a przy wylogowaniu usuwamy
           go automatycznie.
         </p>

@@ -55,8 +55,8 @@ export default function Pobierz() {
           <p className="text-sm font-medium uppercase text-emerald-300">Aplikacja Android</p>
           <h1 className="text-3xl font-bold leading-tight text-white">Pobierz aplikację {productName()}</h1>
           <p className="text-base leading-8 text-slate-300">
-            Aplikacja na Androida do podglądu danych {productName()} — pulpitu, produktów,
-            rentowności, zamówień i stanów magazynowych — bezpośrednio z telefonu.
+            Aplikacja na Androida do podglądu danych {productName()} – pulpitu, produktów,
+            rentowności, zamówień i stanów magazynowych – bezpośrednio z telefonu.
           </p>
         </section>
 
@@ -88,7 +88,7 @@ export default function Pobierz() {
             </p>
           ) : notPublished ? (
             <div className="space-y-3">
-              <p className="text-sm text-slate-600">Wersja wkrótce — aplikacja jest jeszcze przygotowywana.</p>
+              <p className="text-sm text-slate-600">Wersja wkrótce – aplikacja jest jeszcze przygotowywana.</p>
               <button
                 type="button"
                 disabled
@@ -122,7 +122,7 @@ export default function Pobierz() {
           <p className="text-sm leading-6 text-slate-600">
             To plik .apk do samodzielnej instalacji (sideload), aplikacja nie jest jeszcze
             publikowana w Google Play. Po pobraniu otwórz plik na telefonie i włącz instalację
-            z nieznanych źródeł, gdy system o to poprosi — zgoda jest wymagana tylko przy
+            z nieznanych źródeł, gdy system o to poprosi – zgoda jest wymagana tylko przy
             pierwszej instalacji.
           </p>
         </section>

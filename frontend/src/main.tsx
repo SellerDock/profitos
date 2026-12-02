@@ -7,6 +7,7 @@ import { DeploymentProvider } from './context/DeploymentContext'
 import './index.css'
 import { CRYPTO_BUNDLE_SHA256, CRYPTO_VERSION } from './crypto/CRYPTO_PIN'
 import { ThemeProvider } from './context/ThemeContext'
+import { CostBasisProvider } from './context/CostBasisContext'
 import { FinancialDisplayModeProvider } from './context/FinancialDisplayModeContext'
 
 const queryClient = new QueryClient({
@@ -24,7 +25,7 @@ if (!window.ProfitOSCrypto) {
     <div style="font-family:sans-serif;padding:2rem;max-width:48rem;margin:auto">
       <h1>Moduł szyfrujący nie załadował się</h1>
       <p>Najczęstsza przyczyna: integralność (SRI) skryptu nie pasuje
-      do oczekiwanego SHA-384. To zabezpieczenie — przeglądarka odmówiła
+      do oczekiwanego SHA-384. To zabezpieczenie – przeglądarka odmówiła
       uruchomienia zmodyfikowanego pliku.</p>
       <p>Spróbuj odświeżyć stronę.</p>
       <p><small>Oczekiwana wersja: ${CRYPTO_VERSION} · SHA-256: ${CRYPTO_BUNDLE_SHA256}</small></p>
@@ -38,9 +39,11 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <BrowserRouter>
         <ThemeProvider>
           <FinancialDisplayModeProvider>
+            <CostBasisProvider>
             <DeploymentProvider>
               <App />
             </DeploymentProvider>
+            </CostBasisProvider>
           </FinancialDisplayModeProvider>
         </ThemeProvider>
       </BrowserRouter>

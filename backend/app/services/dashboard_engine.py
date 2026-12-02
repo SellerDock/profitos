@@ -8,7 +8,7 @@ Billing type classification (canonical taxonomy — each code appears in exactly
   _SMART_SHIPPING    = ("HB4","HLB","HXO","ORB","DPB","DXP",
                         "DHR","DPA","HB9","XOR")               shipping fees, split by Allegro Smart flags
   _FOREIGN_SHIPPING  = ("HB1","HB8")                             foreign_shipping_cost (buyer passthrough — excluded from profit)
-  _FEATURING         = ("FEA",)                                  featuring_cost
+  _FEATURING         = ("FEA","DPG")                                  featuring_cost
   _COINS             = ("CPF","RCP")                             coins_cost (net of coin refunds)
   _PRICE_ADJUST      = ("PS1","PSA")                             price_adjust_cost (can be positive)
   _PROTECT           = ("INS",)                                  protect_cost
@@ -16,10 +16,11 @@ Billing type classification (canonical taxonomy — each code appears in exactly
   _SUBSCRIPTION      = ("SB1","SB2","SB3","SB4","SBL","SBP","SH0","SH1","ST1","ST2","ILF","ABO")  subscription_cost
   _REFUND            = ("REF",)                                  refund_commission (positive)
   _FULFILLMENT_BASE  = ("OFA",)                                  fulfillment_base_cost
-  _FULFILLMENT_STORAGE = ("OF1","OFB","OFC","OFD","OFQ","OFR","OFS","OFU","OFZ") fulfillment_storage_cost
+  _FULFILLMENT_STORAGE = ("OF1","OFB","OFC","OFD","OFQ","OFR","OFS","OFU","OFZ","FLS") fulfillment_storage_cost
   _FULFILLMENT_RETURNS = ("OFE","OFF","OFI")                     fulfillment_returns_cost
   _FULFILLMENT_SUBSCRIPTION = ("OFM",)                           fulfillment_subscription_cost
   _FULFILLMENT_OTHER = ("SHIPMENT_SURCHARGE","OFG","OFH","OFJ","OFK","OFL","OFN","OFP","OFT","OFW","OFX","OFY") fulfillment_other_cost
+  Other codes not in the categories or _EXCLUDE: other_cost (account-level, billing date)
   _EXCLUDE           = ("PAD","PB2","PBL",...)                   bookkeeping — excluded from all aggregates
 
 Order-date attribution:
@@ -41,6 +42,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 
 from app.core.tenant import TenantScope
+from app.services.cost_history import build_cost_segments
 
 WARSAW = ZoneInfo("Europe/Warsaw")
 
@@ -64,7 +66,7 @@ _FSF            = ("FSF",)
 _ADS            = ("NSP",)
 _SMART_SHIPPING = ("SMART", "HB4", "HLB", "HXO", "ORB", "DPB", "DXP", "DHR", "DPA", "HB9", "XOR")
 _FOREIGN_SHIPPING = ("HB1", "HB8")
-_FEATURING      = ("FEA",)
+_FEATURING      = ("FEA", "DPG")
 _COINS          = ("CPF", "RCP")
 _CAMPAIGN_COST  = ("BRG",)
 _CAMPAIGN_BONUS = ("CB2",)
@@ -74,7 +76,7 @@ _LOCAL          = ("ALC", "ALS", "ALK", "ALI", "ALL", "ALP")
 _SUBSCRIPTION   = ("SB1", "SB2", "SB3", "SB4", "SBL", "SBP", "SH0", "SH1", "ST1", "ST2", "ILF", "ABO")
 _REFUND         = ("REF",)
 _FULFILLMENT_BASE         = ("OFA",)
-_FULFILLMENT_STORAGE      = ("OF1", "OFB", "OFC", "OFD", "OFQ", "OFR", "OFS", "OFU", "OFZ")
+_FULFILLMENT_STORAGE      = ("FLS", "OF1", "OFB", "OFC", "OFD", "OFQ", "OFR", "OFS", "OFU", "OFZ")
 _FULFILLMENT_RETURNS      = ("OFE", "OFF", "OFI")
 _FULFILLMENT_SUBSCRIPTION = ("OFM",)
 _FULFILLMENT_OTHER        = ("SHIPMENT_SURCHARGE", "OFG", "OFH", "OFJ", "OFK", "OFL", "OFN", "OFP", "OFT", "OFW", "OFX", "OFY")
@@ -204,7 +206,8 @@ _FULFIL_IN          = _sql_in(_FULFILLMENT)
 _EXCL_IN            = _sql_in(_EXCLUDE)
 
 # All known codes that enter any aggregate (i.e. NOT _EXCLUDE)
-_ALL_KNOWN = tuple(code for _, codes in _ALL_CATEGORIES if codes is not _EXCLUDE for code in codes)
+_ALL_KNOWN = tuple(code for name, codes in _ALL_CATEGORIES if name != "_EXCLUDE" for code in codes)
+_ALL_KNOWN_IN = _sql_in(_ALL_KNOWN)
 
 # ── Order-date attribution ─────────────────────────────────────────────────────
 # These codes are re-attributed from billing date to the order's purchase date.
@@ -389,6 +392,8 @@ class PnLSummary:
     protect_cost: str = "0.00"                # INS
     local_cost: str = "0.00"                  # ALC/ALS/ALK/ALI/ALL/ALP
     subscription_cost: str = "0.00"           # SB*/SH*/ST*/ILF/ABO
+    other_cost: str = "0.00"                  # unclassified account-level billing
+    unknown_billing_types: list[str] = field(default_factory=list)
     refund_commission: str = "0.00"           # REF — positive (reduces cost)
     fulfillment: str = "0.00"                 # SHIPMENT_SURCHARGE
     fulfillment_base_cost: str = "0.00"       # OFA
@@ -485,6 +490,8 @@ class ProductSummaryRow:
     profit_per_unit: str | None
     margin_pct: str | None
     roi_pct: str | None
+    other_cost: str = "0.00"
+    cost_segments: list[dict] | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -567,6 +574,8 @@ class ProductDetail:
     roi_pct: str | None
     kp_ratio: str | None
     kcap_ratio: str | None
+    other_cost: str = "0.00"
+    cost_segments: list[dict] | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -831,6 +840,7 @@ class DashboardEngine:
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_PROTECT_IN}      AND effective_date BETWEEN :df_date AND :dt_date), 0) AS protect_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_LOCAL_IN}        AND effective_date BETWEEN :df_date AND :dt_date), 0) AS local_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_SUBSCRIPTION_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS subscription_cost,
+                    COALESCE(SUM(amount) FILTER (WHERE type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS other_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_REFUND_IN}       AND effective_date BETWEEN :df_date AND :dt_date), 0) AS refund_commission,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_BASE_IN}  AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_base_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_STORAGE_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_storage_cost,
@@ -903,6 +913,7 @@ class DashboardEngine:
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_PROTECT_IN}      AND effective_date BETWEEN :df_date AND :dt_date), 0) AS protect_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_LOCAL_IN}        AND effective_date BETWEEN :df_date AND :dt_date), 0) AS local_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_SUBSCRIPTION_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS subscription_cost,
+                    COALESCE(SUM(amount) FILTER (WHERE type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS other_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_REFUND_IN}       AND effective_date BETWEEN :df_date AND :dt_date), 0) AS refund_commission,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_BASE_IN}  AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_base_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_STORAGE_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_storage_cost,
@@ -925,6 +936,15 @@ class DashboardEngine:
         if search and search_skus:
             billing_params["search_skus"] = list(search_skus)
         br = self.db.execute(billing_sql, billing_params).mappings().one()
+        # Reuse the same attributed rows and filters as the summary aggregate.
+        billing_cte = str(billing_sql).rsplit("\n                SELECT\n", 1)[0]
+        unknown_sql = text(billing_cte + f"""
+            SELECT type FROM attributed_billing
+            WHERE type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN}
+              AND effective_date BETWEEN :df_date AND :dt_date
+            GROUP BY type HAVING SUM(amount) <> 0 ORDER BY type
+        """)
+        unknown_billing_types = list(self.db.execute(unknown_sql, billing_params).scalars())
 
         if search:
             returns_row = {
@@ -986,6 +1006,7 @@ class DashboardEngine:
         price_adjust_cost          = _d(br["price_adjust_cost"])          # positive (rebate from Allegro)
         protect_cost               = _d(br["protect_cost"])               # negative
         local_cost                 = _d(br["local_cost"])                 # negative
+        other_cost = _d(br["other_cost"])
         subscription_cost          = _d(br["subscription_cost"])          # negative
         refund_commission          = _d(br["refund_commission"])          # positive
         fulfillment_base_cost      = _d(br["fulfillment_base_cost"])      # negative
@@ -1077,7 +1098,7 @@ class DashboardEngine:
         total_allegro_signed = (
             commission_cost + featuring_commission_cost + ads_cost
             + smart_shipping_cost + featuring_cost + coins_cost + campaign_commission_cost
-            + protect_cost + local_cost + subscription_cost
+            + protect_cost + local_cost + subscription_cost + other_cost
             + fulfillment
         )  # all negative; shipping_passthrough_cost excluded (buyer-paid passthrough)
         total_allegro = Decimal("0") - total_allegro_signed  # keep sign: credits may outweigh costs
@@ -1112,6 +1133,8 @@ class DashboardEngine:
             protect_cost=_s(abs(protect_cost)),
             local_cost=_s(abs(local_cost)),
             subscription_cost=_s(abs(subscription_cost)),
+            other_cost=_s(abs(other_cost)),
+            unknown_billing_types=unknown_billing_types,
             refund_commission=_s(refund_commission),         # positive magnitude
             fulfillment_base_cost=_s(abs(fulfillment_base_cost)),
             fulfillment_storage_cost=_s(abs(fulfillment_storage_cost)),
@@ -1335,6 +1358,9 @@ class DashboardEngine:
                 oa.sku AS sku_key,
                 COALESCE(sm.name, oa.sku) AS name,
                 COALESCE(sm.vat_rate, oa.order_vat_rate, 23) AS vat_rate,
+                CASE WHEN esc.ciphertext IS NOT NULL THEN sm.id
+                     WHEN alias_cost.ciphertext IS NOT NULL THEN alias_cost.sku_master_id
+                     WHEN base_esc.ciphertext IS NOT NULL THEN base_sm.id END AS cost_source_sku_id,
                 COALESCE(esc.ciphertext, alias_cost.ciphertext, base_esc.ciphertext) AS cost_ciphertext,
                 COALESCE(esc.nonce, alias_cost.nonce, base_esc.nonce) AS cost_nonce,
                 COALESCE(esc.key_version, alias_cost.key_version, base_esc.key_version) AS cost_key_version,
@@ -1363,7 +1389,7 @@ class DashboardEngine:
                     alias_esc.nonce,
                     alias_esc.key_version,
                     alias_esc.aad_context,
-                    sa.multiplier
+                    sa.multiplier, sa.sku_master_id
                 FROM offers_cache oc
                 JOIN sku_aliases sa
                   ON sa.tenant_id = :tenant_id
@@ -1396,6 +1422,11 @@ class DashboardEngine:
         if search and search_skus:
             sql_params["search_skus"] = list(search_skus)
         order_rows = list(self.db.execute(sku_orders_sql, sql_params).mappings().all())
+        cost_segments_by_sku = build_cost_segments(
+            self.db, self.tenant_id,
+            {r["sku_key"]: r["cost_source_sku_id"] for r in order_rows if r["cost_source_sku_id"]},
+            period.date_from, period.date_to, currency, account_id,
+        )
         order_row_skus = {r["sku_key"] for r in order_rows}
         billing_only_skus = [
             sku for sku, values in sku_billing.items()
@@ -1419,6 +1450,11 @@ class DashboardEngine:
         for sku, values in allegro_refunds_per_sku.items():
             if sku not in order_row_skus and _d(values.get("commission_refunds_amount", 0)) != 0:
                 billing_only_skus.append(sku)
+        billing_only_skus.extend(
+            sku for sku, offers in sku_to_offers.items()
+            if sku not in order_row_skus
+            and any(offer_imported_ads.get(offer, Decimal("0")) > 0 for offer in offers)
+        )
         billing_only_skus = sorted(set(billing_only_skus))
         if billing_only_skus:
             billing_only_name_filter = self._search_sku_filter("sm.sku_key", search_skus) if search else ""
@@ -1539,7 +1575,8 @@ class DashboardEngine:
             net_revenue_value        = _gross_to_net_by_rate(gross_revenue, vat_rate) - approved_returns_value_net
             net_units                = max(gross_units - approved_returns_units, 0)
             cogs_units               = max(_d(net_units) - neutral_cancelled_cost_discount, Decimal("0"))
-            if net_units == 0 and net_revenue == 0 and neutral_cancelled_units > 0:
+            if (net_units == 0 and net_revenue == 0 and neutral_cancelled_units > 0
+                and not any(offer_imported_ads.get(oid, Decimal("0")) > 0 for oid in sku_to_offers.get(sku_key, []))):
                 continue
 
             # Proportional allocation of account-level costs uses gross sales share.
@@ -1557,6 +1594,7 @@ class DashboardEngine:
             protect_alloc               = _d(acct_totals["protect_cost"])               * share
             local_alloc                 = _d(acct_totals["local_cost"])                 * share
             subscription_alloc          = _d(acct_totals["subscription_cost"])          * share
+            other_alloc = _d(acct_totals["other_cost"]) * share
             fulfillment_alloc           = _d(acct_totals["fulfillment"])                * share
 
             # total_allegro excludes foreign_shipping and shipping_passthrough (buyer passthroughs)
@@ -1564,7 +1602,7 @@ class DashboardEngine:
                 commission_cost + featuring_commission_cost + coins_cost
                 + campaign_commission_cost
                 + ads_alloc + smart_shipping_cost + featuring_cost
-                + protect_alloc + local_alloc + subscription_alloc
+                + protect_alloc + local_alloc + subscription_alloc + other_alloc
                 + fulfillment_val + fulfillment_alloc
             )
             total_allegro = Decimal("0") - total_allegro_signed  # keep sign: credits may outweigh costs
@@ -1579,6 +1617,8 @@ class DashboardEngine:
                 }
 
             results.append(ProductSummaryRow(
+                cost_segments=[{**segment, "share": str(segment["share"].quantize(Decimal("0.000001"))), "units": str((cogs_units * segment["share"]).quantize(Decimal("0.0001")))}
+                               for segment in cost_segments_by_sku[sku_key]] if sku_key in cost_segments_by_sku else None,
                 sku_id=int(r["sku_id"]),
                 sku_key=sku_key,
                 name=r["name"],
@@ -1611,6 +1651,7 @@ class DashboardEngine:
                 protect_cost=_s(abs(protect_alloc)),
                 local_cost=_s(abs(local_alloc)),
                 subscription_cost=_s(abs(subscription_alloc)),
+                other_cost=_s(abs(other_alloc)),
                 refund_commission=_s(refund_commission),
                 commission_refunds_amount=_s(sku_allegro_refunds),
                 fulfillment=_s(abs(fulfillment_val + fulfillment_alloc)),
@@ -1642,6 +1683,9 @@ class DashboardEngine:
             SELECT sm.name,
                    sm.id AS sku_id,
                    COALESCE(sm.vat_rate, 23) AS vat_rate,
+                   CASE WHEN esc.ciphertext IS NOT NULL THEN sm.id
+                        WHEN alias_cost.ciphertext IS NOT NULL THEN alias_cost.sku_master_id
+                        WHEN base_esc.ciphertext IS NOT NULL THEN base_sm.id END AS cost_source_sku_id,
                    COALESCE(esc.ciphertext, alias_cost.ciphertext, base_esc.ciphertext) AS cost_ciphertext,
                    COALESCE(esc.nonce, alias_cost.nonce, base_esc.nonce) AS cost_nonce,
                    COALESCE(esc.key_version, alias_cost.key_version, base_esc.key_version) AS cost_key_version,
@@ -1683,7 +1727,7 @@ class DashboardEngine:
                     alias_esc.nonce,
                     alias_esc.key_version,
                     alias_esc.aad_context,
-                    sa.multiplier
+                    sa.multiplier, sa.sku_master_id
                 FROM offers_cache oc
                 JOIN sku_aliases sa
                   ON sa.tenant_id = :tenant_id
@@ -1941,6 +1985,7 @@ class DashboardEngine:
         protect_alloc              = _d(acct["protect_cost"])              * share  # negative
         local_alloc                = _d(acct["local_cost"])                * share  # negative
         subscription_alloc         = _d(acct["subscription_cost"])        * share  # negative
+        other_alloc = _d(acct["other_cost"]) * share
         fulfillment_base_alloc     = _d(acct["fulfillment_base_cost"])    * share  # negative
         fulfillment_storage_alloc  = _d(acct["fulfillment_storage_cost"]) * share  # negative
         fulfillment_returns_alloc  = _d(acct["fulfillment_returns_cost"]) * share  # negative
@@ -1956,11 +2001,18 @@ class DashboardEngine:
             commission_cost + featuring_commission_cost + coins_cost
             + campaign_commission_cost
             + ads_alloc + smart_shipping_cost + featuring_cost
-            + protect_alloc + local_alloc + subscription_alloc
+            + protect_alloc + local_alloc + subscription_alloc + other_alloc
             + fulfillment + fulfillment_alloc
         )
         total_allegro_net = _gross_to_net_23(Decimal("0") - total_allegro_signed)
+        detail_segments = build_cost_segments(
+            self.db, self.tenant_id,
+            {sku_key: meta["cost_source_sku_id"]} if meta["cost_source_sku_id"] else {},
+            period.date_from, period.date_to, currency, account_id,
+        ).get(sku_key)
         return ProductDetail(
+            cost_segments=[{**segment, "share": str(segment["share"].quantize(Decimal("0.000001"))), "units": str((cogs_units * segment["share"]).quantize(Decimal("0.0001")))}
+                           for segment in detail_segments] if detail_segments else None,
             sku_id=int(meta["sku_id"]),
             sku_key=sku_key,
             name=meta["name"],
@@ -1995,6 +2047,7 @@ class DashboardEngine:
             protect_cost=_s(abs(protect_alloc)),
             local_cost=_s(abs(local_alloc)),
             subscription_cost=_s(abs(subscription_alloc)),
+            other_cost=_s(abs(other_alloc)),
             refund_commission=_s(refund_commission),
             fulfillment_base_cost=_s(abs(fulfillment_base_alloc)),
             fulfillment_storage_cost=_s(abs(fulfillment_storage_alloc)),
@@ -2088,9 +2141,9 @@ def _build_attributed_acct_billing_sql(account_id: int | None, type_in: str) -> 
                     LEFT JOIN order_dates od ON od.order_id = b.order_id
             LEFT JOIN order_delivery odel ON odel.order_id = b.order_id
             LEFT JOIN order_currencies o_cur ON o_cur.order_id = b.order_id
-            WHERE (b.offer_id IS NULL OR b.type IN {_FEATURING_IN})
+            WHERE (b.offer_id IS NULL OR b.type IN {_FEATURING_IN} OR (b.type NOT IN {_ALL_KNOWN_IN} AND b.type NOT IN {_EXCL_IN}))
               AND b.tenant_id = :tenant_id
-              AND b.type IN {type_in}
+              AND (b.type IN {type_in} OR (b.type NOT IN {_ALL_KNOWN_IN} AND b.type NOT IN {_EXCL_IN}))
               AND b.currency = :currency
               AND (b.order_id IS NULL OR b.type NOT IN {_ATTRIBUTED_BY_ORDER_IN} OR od.order_id IS NOT NULL)
               AND (b.order_id IS NULL OR o_cur.order_id IS NULL OR o_cur.currency = :currency)
@@ -2107,6 +2160,7 @@ def _build_attributed_acct_billing_sql(account_id: int | None, type_in: str) -> 
             COALESCE(SUM(amount) FILTER (WHERE type IN {_PROTECT_IN}      AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS protect_cost,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_LOCAL_IN}        AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS local_cost,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_SUBSCRIPTION_IN} AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS subscription_cost,
+            COALESCE(SUM(amount) FILTER (WHERE type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS other_cost,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_BASE_IN}  AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS fulfillment_base_cost,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_STORAGE_IN} AND effective_date BETWEEN :df_date AND :dt_date),                                      0) AS fulfillment_storage_cost,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_RETURNS_IN} AND effective_date BETWEEN :df_date AND :dt_date),                                      0) AS fulfillment_returns_cost,

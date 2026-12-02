@@ -32,6 +32,7 @@ import { useAuth } from '../context/AuthContext'
 import { useDeploymentMode } from '../context/DeploymentContext'
 import { isDeploymentRouteVisible } from '../utils/deploymentRoutes'
 import { THEME_NAME, useTheme } from '../context/ThemeContext'
+import { useCostBasis } from '../context/CostBasisContext'
 import { FINANCIAL_DISPLAY_LABEL, useFinancialDisplayMode } from '../context/FinancialDisplayModeContext'
 import TerminalStatusBar from './TerminalStatusBar'
 import AppUpdateBanner from './AppUpdateBanner'
@@ -63,6 +64,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
   const vault = useFinancialVault()
   const { theme, cycleTheme } = useTheme()
   const financialDisplay = useFinancialDisplayMode()
+  const costBasis = useCostBasis()
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [vaultSheetOpen, setVaultSheetOpen] = useState(false)
   const visibleNavItems = (user?.is_operator
@@ -216,7 +218,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
               className="apos-button h-9 px-2.5"
               type="button"
               onClick={cycleTheme}
-              title={`Motyw: ${THEME_NAME[theme]} — kliknij aby przełączyć`}
+              title={`Motyw: ${THEME_NAME[theme]} – kliknij aby przełączyć`}
             >
               <span className="text-xs">{THEME_NAME[theme]}</span>
             </button>
@@ -224,9 +226,17 @@ export default function Layout({ children }: { children?: ReactNode }) {
               className="apos-button h-9 px-2.5"
               type="button"
               onClick={financialDisplay.toggleMode}
-              title={`Widok finansów: ${FINANCIAL_DISPLAY_LABEL[financialDisplay.mode]} — kliknij aby przełączyć netto/brutto`}
+              title={`Widok finansów: ${FINANCIAL_DISPLAY_LABEL[financialDisplay.mode]} – kliknij aby przełączyć netto/brutto`}
             >
               <span className="text-xs">{FINANCIAL_DISPLAY_LABEL[financialDisplay.mode]}</span>
+            </button>
+            <button
+              className="apos-button h-9 px-2.5"
+              type="button"
+              onClick={costBasis.toggleBasis}
+              title="Koszt historyczny – koszt obowiązujący w dniu sprzedaży; koszt obecny – dzisiejszy koszt zakupu do analizy cen"
+            >
+              <span className="text-xs">{costBasis.isHistorical ? 'Koszt historyczny' : 'Koszt obecny'}</span>
             </button>
             <button
               className="apos-button h-9 gap-1.5 px-2.5"
@@ -424,9 +434,9 @@ function nativeErrorMessage(err: unknown): string {
     case 'cancelled':
       return 'Anulowano odblokowanie odciskiem'
     case 'key_invalidated':
-      return 'Zmieniono biometrię w systemie — włącz odblokowanie odciskiem ponownie'
+      return 'Zmieniono biometrię w systemie – włącz odblokowanie odciskiem ponownie'
     case 'lockout':
-      return 'Zbyt wiele nieudanych prób — spróbuj ponownie za chwilę'
+      return 'Zbyt wiele nieudanych prób – spróbuj ponownie za chwilę'
     case 'no_biometric':
     case 'no_stored_key':
       return 'Biometria niedostępna na tym urządzeniu'
@@ -455,7 +465,7 @@ function FinancialVaultPanel({ mobile = false, onDone }: { mobile?: boolean; onD
     setError(null)
     try {
       // Gdy user włącza biometrię, klucz musi być extractable (do eksportu do
-      // natywnego magazynu) — stąd persist || enableNative.
+      // natywnego magazynu) – stąd persist || enableNative.
       const keepExtractable = persist || (nativeSupported && enableNative)
       const vaultKey = vault.status?.configured
         ? await vault.unlock(password, keepExtractable)

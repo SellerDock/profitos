@@ -2,6 +2,25 @@
 
 Format opiera się na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
+## [1.4.0] – 2026-12-02
+
+### Poprawiono (audyt obliczeń zysku z 13.11.2026, #1)
+
+- Raporty liczą koszt zakupu obowiązujący w dniu sprzedaży, a nie dzisiejszy. Okres obejmujący kilka cen zakupu jest dzielony na części wyceniane osobno. Sprzedaż sprzed pierwszego wpisu w historii kosztów wyceniamy najstarszym znanym kosztem i pokazujemy, ilu sztuk to dotyczy.
+- Widok zamówień bierze koszt z dnia zakupu i ustala go tymi samymi regułami co dashboard (alias oferty, zestaw „N x”, mnożnik), więc zestawy bez własnej karty nie pokazują już „brak kosztu” (audyt #8). Zysk zamówienia jest opisany jako wynik wstępny – bez reklam, kosztów wspólnych konta i zwrotów.
+- Zysk w podsumowaniu obejmuje koszty Allegro, których nie da się przypisać do produktu (np. koszty konta w okresie bez sprzedaży), jako osobną linię „Koszty nieprzypisane do produktów” (audyt #3). Oferta z reklamą, ale bez sprzedaży, dostaje własny wiersz produktu.
+
+- Opłaty Allegro o kodach spoza znanych list nie znikają już z wyniku: trafiają do pozycji „Inne opłaty Allegro”, a dashboard pokazuje listę nierozpoznanych kodów. DPG (promowanie na stronie działu) liczone jest jako promowanie, FLS jako magazynowanie fulfillment. U sprzedawców korzystających z dopłat InPost (ITR) zysk był dotąd zawyżony o te opłaty.
+
+### Dodano
+
+- Przełącznik „Koszt historyczny / Koszt obecny” w nagłówku: tryb obecny liczy wynik dzisiejszymi kosztami zakupu, np. do analizy cen.
+- Eksport `export_sku_profit_components` zawiera opcjonalne pole `cost_segments` (format nadal 1).
+
+### Zmieniono
+
+- Teksty interfejsu i komunikaty dla użytkownika używają półpauzy „–” zamiast pauzy „—”, także jako znak braku wartości w tabelach.
+
 ## [1.3.0] – 2026-12-01
 
 ### Dodano

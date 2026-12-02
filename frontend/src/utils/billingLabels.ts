@@ -60,14 +60,14 @@ async function fetchBillingLabels(): Promise<Record<string, string>> {
 }
 
 /**
- * React hook — returns a stable `getLabel(code)` function.
+ * React hook – returns a stable `getLabel(code)` function.
  * Uses API labels when available, falls back to FALLBACK_LABELS, then the raw code.
  */
 export function useBillingLabels(): (code: string) => string {
   const { data: apiLabels = {} } = useQuery({
     queryKey: ['billing-types'],
     queryFn: fetchBillingLabels,
-    staleTime: 24 * 60 * 60 * 1000, // 24h — refreshed server-side weekly
+    staleTime: 24 * 60 * 60 * 1000, // 24h – refreshed server-side weekly
   })
 
   return (code: string) =>
@@ -75,7 +75,7 @@ export function useBillingLabels(): (code: string) => string {
 }
 
 /**
- * Synchronous fallback — use when not inside a React component.
+ * Synchronous fallback – use when not inside a React component.
  * Falls back to hardcoded map only (no API data available in this path).
  */
 export function getBillingLabel(code: string): string {

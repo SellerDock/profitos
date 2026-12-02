@@ -12,33 +12,34 @@ from app.services.dashboard_engine import DashboardEngine, Period, SUPPORTED_PER
 
 # Polish labels for Allegro billing type codes (frontend-side mapping mirrored here for debug)
 _BILLING_LABELS: dict[str, str] = {
-    # _SUC — commission
+    # _SUC – commission
     "SUC": "Prowizja od sprzedaży",
-    # _FSF — featuring commission
+    # _FSF – featuring commission
     "FSF": "Prowizja od sprzedaży oferty wyróżnionej",
-    # _ADS — daily campaign fee
+    # _ADS – daily campaign fee
     "NSP": "Opłata za kampanię Ads",
-    # _SMART_SHIPPING — Allegro Delivery Smart per carrier
+    # _SMART_SHIPPING – Allegro Delivery Smart per carrier
     "SMART": "Smart Prognoza",
     "HB4": "Dopłata do wysyłki Smart (InPost)",
     "HLB": "Dopłata do wysyłki Smart (DHL)",
-    "HXO": "Dopłata do wysyłki Smart (One Kurier — kurier)",
-    "DXP": "Dopłata do wysyłki Smart (One Kurier — paczkomat/punkt)",
+    "HXO": "Dopłata do wysyłki Smart (One Kurier – kurier)",
+    "DXP": "Dopłata do wysyłki Smart (One Kurier – paczkomat/punkt)",
     "ORB": "Dopłata do wysyłki Smart (ORLEN Paczka)",
     "DPB": "Dopłata do wysyłki Smart (DPD)",
     "DHR": "Opłata dodatkowa za dostawę DHL",
     "DPA": "Opłata dodatkowa za dostawę DPD Allegro Delivery",
     "HB9": "Opłata za dostawę Packeta",
     "XOR": "Opłata dodatkowa za dostawę One Kurier Allegro Delivery",
-    # _FOREIGN_SHIPPING — buyer passthrough, excluded from profit
-    "HB1": "Koszt wysyłki kupującego (kurier zagraniczny — Dania)",
+    # _FOREIGN_SHIPPING – buyer passthrough, excluded from profit
+    "HB1": "Koszt wysyłki kupującego (kurier zagraniczny – Dania)",
     "HB8": "Koszt wysyłki kupującego (kurier zagraniczny)",
-    # _FEATURING — subscription wyróżnienie
+    # _FEATURING – subscription wyróżnienie
     "FEA": "Opłata za wyróżnienie (subskrypcja)",
-    # _COINS — Allegro Monety per-offer
+    "DPG": "Opłata za promowanie na stronie działu",
+    # _COINS – Allegro Monety per-offer
     "CPF": "Opłata za monety",
     "RCP": "Zwrot opłaty za monety",
-    # _PRICE_ADJUST — Allegro Ceny rebate
+    # _PRICE_ADJUST – Allegro Ceny rebate
     "PS1": "Wyrównanie Allegro Ceny",
     "PSA": "Wyrównanie Allegro Ceny",
     # _PROTECT
@@ -63,11 +64,12 @@ _BILLING_LABELS: dict[str, str] = {
     "ST2": "Statystyki (ST2)",
     "ILF": "Opłata utrzymaniowa (ILF)",
     "ABO": "Abonament (ABO)",
-    # _REFUND — positive
+    # _REFUND – positive
     "REF": "Zwrot prowizji",
     # _FULFILLMENT
     "SHIPMENT_SURCHARGE": "Dopłata do wysyłki (Fulfillment)",
     "OFA": "Fulfillment - opłata podstawowa",
+    "FLS": "Fulfillment – magazynowanie",
     "OFB": "Fulfillment - magazynowanie pow. 30 dni",
     "OFC": "Fulfillment - magazynowanie pow. 180 dni",
     "OFD": "Fulfillment - magazynowanie pow. 360 dni",
@@ -91,7 +93,7 @@ _BILLING_LABELS: dict[str, str] = {
     "OFX": "Fulfillment - zabezpieczenie towarów podrobionych",
     "OFY": "Fulfillment - wydanie organom towarów podrobionych",
     "OFZ": "Fulfillment - magazynowanie do 30 dni",
-    # _EXCLUDE — bookkeeping, excluded from P&L
+    # _EXCLUDE – bookkeeping, excluded from P&L
     "PAD": "Operacja księgowa (wykluczona z P&L)",
     "PB2": "Operacja księgowa (wykluczona z P&L)",
     "PBL": "Operacja księgowa (wykluczona z P&L)",
@@ -160,7 +162,7 @@ WARSAW = ZoneInfo("Europe/Warsaw")
 def _cache_key(scope: TenantScope, method: str, account_id: Optional[int], currency: str, period: Period, search: Optional[str] = None) -> tuple:
     """Cache key isolating results per tenant/account/method/period/currency/search.
 
-    tenant_id must always be first and always present — this is what keeps
+    tenant_id must always be first and always present – this is what keeps
     one tenant's cached numbers from ever being served to another tenant.
     """
     return (

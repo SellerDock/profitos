@@ -1,5 +1,5 @@
 // Shared money / VAT formatting helpers extracted from the Orders and Dashboard pages.
-// Every function preserves the exact behavior of the previous per-page copies —
+// Every function preserves the exact behavior of the previous per-page copies –
 // including the differing zero rendering (dash vs "0,00 zł"), currency suffix and
 // sign handling. Do not "unify" semantics here without checking both pages.
 
@@ -14,11 +14,11 @@ export function formatNumber(value: number, dec = 2): string {
   return value.toLocaleString('pl-PL', { minimumFractionDigits: dec, maximumFractionDigits: dec })
 }
 
-// Number formatting with '—' fallback for null/undefined/NaN.
+// Number formatting with '–' fallback for null/undefined/NaN.
 export function f(v: MoneyInput, dec = 2): string {
-  if (v === null || v === undefined) return '—'
+  if (v === null || v === undefined) return '–'
   const n = Number(v)
-  return isNaN(n) ? '—' : formatNumber(n, dec)
+  return isNaN(n) ? '–' : formatNumber(n, dec)
 }
 
 // Lenient coercion used by the money math helpers (null/undefined → 0).
@@ -26,9 +26,9 @@ export function num(v: MoneyInput): number {
   return Number(v ?? 0)
 }
 
-// Percent formatting: any falsy input renders as '—' (note: '0' stays truthy).
+// Percent formatting: any falsy input renders as '–' (note: '0' stays truthy).
 export function pct(v: MoneyInput): string {
-  return v ? `${f(v)}%` : '—'
+  return v ? `${f(v)}%` : '–'
 }
 
 export function sumMoney(...values: Array<string | null | undefined>): number {
@@ -73,7 +73,7 @@ export type MoneyOpts = {
 export function money(v: MoneyInput, opts?: MoneyOpts): string {
   const suffix = opts?.suffix ?? VAT_SUFFIX_PLN
   if (v === null || v === undefined || Number(v) === 0) {
-    return opts?.zero === 'zero' ? `0,00 ${suffix}` : '—'
+    return opts?.zero === 'zero' ? `0,00 ${suffix}` : '–'
   }
   const body = `${f(v)} ${suffix}`
   const sign = opts?.sign ?? 'plain'
@@ -107,7 +107,7 @@ export function vatMoney(gross: MoneyInput, opts?: VatMoneyOpts): VatMoneyResult
   const visibleValue = opts?.isVatPayer ? netValue : grossValue
   const zeroMode = opts?.zero ?? 'dash'
   const sign = opts?.sign ?? 'plain'
-  const zeroText = zeroMode === 'zero' ? `0,00 ${suffix}` : '—'
+  const zeroText = zeroMode === 'zero' ? `0,00 ${suffix}` : '–'
   let text = zeroText
   if (visibleValue !== 0) {
     const body = `${f(visibleValue)} ${suffix}`

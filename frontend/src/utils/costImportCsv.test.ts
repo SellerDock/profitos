@@ -101,7 +101,7 @@ describe('guessCostImportMapping', () => {
   })
 })
 
-describe('parseCostImportCsv — kwoty', () => {
+describe('parseCostImportCsv – kwoty', () => {
   it('parses pl-PL comma decimals', () => {
     const result = parseCostImportCsv(`${HEADER}\nA-1;12,34;;;`)
     expect(result.errors).toEqual([])
@@ -144,7 +144,7 @@ describe('parseCostImportCsv — kwoty', () => {
   })
 })
 
-describe('parseCostImportCsv — stawki VAT', () => {
+describe('parseCostImportCsv – stawki VAT', () => {
   const parseVat = (vat: string) => parseCostImportCsv(`${HEADER}\nA-1;10;${vat};;`).rows[0]?.vat
 
   it('accepts 23%, 8% and 0% (zwolniona)', () => {
@@ -170,7 +170,7 @@ describe('parseCostImportCsv — stawki VAT', () => {
   })
 })
 
-describe('parseCostImportCsv — daty', () => {
+describe('parseCostImportCsv – daty', () => {
   it('passes ISO dates through', () => {
     const result = parseCostImportCsv(`${HEADER}\nA-1;10;;2026-02-01;2026-12-31`)
     expect(result.rows[0].validFrom).toBe('2026-02-01')
@@ -196,7 +196,7 @@ describe('parseCostImportCsv — daty', () => {
   })
 })
 
-describe('parseCostImportCsv — struktura pliku', () => {
+describe('parseCostImportCsv – struktura pliku', () => {
   it('errors on an empty file', () => {
     const result = parseCostImportCsv('')
     expect(result.errors).toEqual(['Plik CSV jest pusty albo nie ma wierszy danych.'])

@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import timedelta
+from datetime import UTC, timedelta
 from decimal import Decimal
 from typing import Optional
 
@@ -7,6 +7,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import text
 
 from app.core.tenant import TenantScope, get_scope
+from app.services.cost_history import pick_history_entry
+from app.services.dashboard_engine import WARSAW
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
@@ -98,14 +100,45 @@ def recent_orders(
                o.buyer_login, o.quantity, o.unit_price, o.status, o.bought_at,
                a.name AS account_name,
                sm.id AS sku_id, sm.name AS sku_name, COALESCE(sm.vat_rate, o.vat_rate, 23) AS vat_rate,
-               esc.ciphertext AS cost_ciphertext,
-               esc.nonce AS cost_nonce,
-               esc.key_version AS cost_key_version,
-               esc.aad_context AS cost_aad_context
+               CASE WHEN esc.ciphertext IS NOT NULL THEN sm.id
+                    WHEN alias_cost.ciphertext IS NOT NULL THEN alias_cost.sku_master_id
+                    WHEN base_esc.ciphertext IS NOT NULL THEN base_sm.id END AS cost_source_sku_id,
+               CASE WHEN esc.ciphertext IS NOT NULL THEN 1
+                    WHEN alias_cost.ciphertext IS NOT NULL THEN alias_cost.multiplier
+                    WHEN base_esc.ciphertext IS NOT NULL THEN substring(o.sku from '^\\s*([0-9]+)\\s*x\\s+')::numeric
+                    ELSE 1 END AS cost_multiplier,
+               COALESCE(esc.ciphertext, alias_cost.ciphertext, base_esc.ciphertext) AS cost_ciphertext,
+               COALESCE(esc.nonce, alias_cost.nonce, base_esc.nonce) AS cost_nonce,
+               COALESCE(esc.key_version, alias_cost.key_version, base_esc.key_version) AS cost_key_version,
+               COALESCE(esc.aad_context, alias_cost.aad_context, base_esc.aad_context) AS cost_aad_context
         FROM orders_raw o
         LEFT JOIN accounts     a  ON a.id = o.account_id AND a.tenant_id = :tenant_id
         LEFT JOIN sku_masters  sm ON sm.sku_key = o.sku AND sm.tenant_id = :tenant_id
         LEFT JOIN encrypted_sku_costs esc ON esc.sku_master_id = sm.id AND esc.tenant_id = :tenant_id
+        LEFT JOIN LATERAL (
+            SELECT alias_esc.ciphertext, alias_esc.nonce, alias_esc.key_version,
+                   alias_esc.aad_context, sa.multiplier, sa.sku_master_id
+            FROM offers_cache oc
+            JOIN sku_aliases sa ON sa.tenant_id = :tenant_id
+                AND sa.account_id = oc.account_id AND sa.raw_name = oc.name
+            JOIN encrypted_sku_costs alias_esc ON alias_esc.tenant_id = :tenant_id
+                AND alias_esc.sku_master_id = sa.sku_master_id
+            WHERE oc.tenant_id = :tenant_id AND oc.account_id = o.account_id
+              AND oc.name IS NOT NULL
+              AND (oc.offer_id = o.offer_id OR (
+                  oc.sku = o.sku AND NOT EXISTS (
+                      SELECT 1 FROM offers_cache own_offer
+                      WHERE own_offer.tenant_id = :tenant_id
+                        AND own_offer.account_id = o.account_id AND own_offer.offer_id = o.offer_id
+                  )
+              ))
+            ORDER BY sa.id LIMIT 1
+        ) alias_cost ON TRUE
+        LEFT JOIN sku_masters base_sm ON base_sm.tenant_id = :tenant_id
+            AND o.sku ~* '^\\s*[0-9]+\\s*x\\s+'
+            AND base_sm.sku_key = regexp_replace(o.sku, '^\\s*[0-9]+\\s*x\\s+', '', 'i')
+        LEFT JOIN encrypted_sku_costs base_esc ON base_esc.sku_master_id = base_sm.id
+            AND base_esc.tenant_id = :tenant_id
         WHERE o.order_id = ANY(:ids)
           AND o.tenant_id = :tenant_id
         ORDER BY o.bought_at DESC, o.order_id, o.line_item_id
@@ -113,6 +146,27 @@ def recent_orders(
 
     if not items:
         return []
+
+    # ── 2a. Encrypted cost history valid on each line's sale date ─────────────
+    history_by_sku: dict[int, list] = defaultdict(list)
+    sku_ids = list({i.cost_source_sku_id for i in items if i.cost_source_sku_id})
+    if sku_ids:
+        for h in scope.db.execute(text("""
+            SELECT id, sku_master_id, valid_from, valid_to, ciphertext, nonce, key_version, aad_context
+            FROM encrypted_sku_cost_history
+            WHERE tenant_id = :tenant_id AND sku_master_id = ANY(:sku_ids)
+        """), {"tenant_id": scope.tenant_id, "sku_ids": sku_ids}).mappings().all():
+            history_by_sku[h["sku_master_id"]].append(h)
+
+    def _historical_cost(it) -> tuple[dict | None, str | None]:
+        if not it.cost_source_sku_id or not history_by_sku.get(it.cost_source_sku_id) or it.bought_at is None:
+            return None, None
+        sale_date = it.bought_at.replace(tzinfo=UTC).astimezone(WARSAW).date()
+        picked = pick_history_entry(history_by_sku[it.cost_source_sku_id], sale_date)
+        if picked is None:
+            return None, None
+        entry, source = picked
+        return {k: entry[k] for k in ("ciphertext", "nonce", "key_version", "aad_context")}, source
 
     # ── 2b. Fetch max delivery_amount per order (to detect Smart passthrough) ──
     delivery_rows = scope.db.execute(text("""
@@ -257,6 +311,7 @@ def recent_orders(
                 "key_version": it.cost_key_version,
                 "aad_context": it.cost_aad_context,
             }
+        historical_cost, historical_source = _historical_cost(it)
         orders_map[oid]["items"].append({
             "line_item_id": it.line_item_id,
             "sku": it.sku,
@@ -267,7 +322,11 @@ def recent_orders(
             "quantity": it.quantity,
             "unit_price": str(it.unit_price),
             "revenue": str(revenue),
+            "cost_source_sku_id": it.cost_source_sku_id,
+            "cost_multiplier": str(_d(it.cost_multiplier).quantize(Decimal("0.0001"))),
             "encrypted_cost": encrypted_cost,
+            "historical_encrypted_cost": historical_cost,
+            "historical_cost_source": historical_source,
             "cogs": None,
         })
         orders_map[oid]["revenue_net"] += revenue / (Decimal("1") + _d(it.vat_rate) / Decimal("100"))

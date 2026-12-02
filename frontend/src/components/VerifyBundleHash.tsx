@@ -30,7 +30,7 @@ function HashLine({ label, value }: { label: string; value: string | null }) {
     <div>
       <p className="mb-1 text-xs font-medium text-slate-500">{label}</p>
       <p className="apos-code-block break-all">
-        {value || '—'}
+        {value || '–'}
       </p>
     </div>
   )

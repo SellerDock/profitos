@@ -4,7 +4,7 @@ detection, and revocation.
 Two lifetimes govern a refresh token family (see device-session-design.md
 section 6): ``refresh_expires_at`` slides forward by REFRESH_SLIDING_TTL on
 every successful rotation, while ``absolute_expires_at`` is fixed at
-REFRESH_ABSOLUTE_TTL from the *original* login and never moves — after 90
+REFRESH_ABSOLUTE_TTL from the *original* login and never moves – after 90
 days the user must fully re-authenticate regardless of activity.
 """
 
@@ -59,15 +59,15 @@ def _device_label(user_agent: str | None) -> str | None:
     if APP_UA_MARKER in user_agent:
         return "Aplikacja ProfitOS"
     if "iPhone" in user_agent or "iPad" in user_agent:
-        return "iOS — przeglądarka"
+        return "iOS – przeglądarka"
     if "Android" in user_agent:
-        return "Android — przeglądarka"
+        return "Android – przeglądarka"
     if "Macintosh" in user_agent:
-        return "macOS — przeglądarka"
+        return "macOS – przeglądarka"
     if "Windows" in user_agent:
-        return "Windows — przeglądarka"
+        return "Windows – przeglądarka"
     if "Linux" in user_agent:
-        return "Linux — przeglądarka"
+        return "Linux – przeglądarka"
     return "Nieznane urządzenie"
 
 
@@ -121,7 +121,7 @@ def create_device_session(
 def revoke_family(db: Session, family_id: str, *, reason: str) -> None:
     """Revoke every not-yet-revoked token in a rotation chain (one device).
 
-    Used both for reuse-detection and for explicit user/device revocation —
+    Used both for reuse-detection and for explicit user/device revocation –
     a "device" in the /devices panel is a family_id, not a single row.
     """
     db.query(DeviceSession).filter(
@@ -175,7 +175,7 @@ def rotate_refresh_token(
     if existing.rotated_at is not None:
         if existing.rotated_at >= now - ROTATION_GRACE_PERIOD:
             # Just-rotated predecessor presented again within the grace
-            # window — a concurrent refresh or client retry, not theft.
+            # window – a concurrent refresh or client retry, not theft.
             # Reject without revoking the family.
             raise RefreshError("rotated_recently")
         revoke_family(db, existing.family_id, reason="reuse_detected")

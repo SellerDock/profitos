@@ -199,7 +199,7 @@ export default function Login({ mode = 'user' }: { mode?: LoginMode }) {
                 onChange={event => setRememberDevice(event.target.checked)}
                 className="h-4 w-4 rounded border-zinc-700 bg-zinc-950 text-cyan-500 focus:ring-cyan-500"
               />
-              Zapamiętaj to urządzenie — rzadsze logowanie
+              Zapamiętaj to urządzenie – rzadsze logowanie
             </label>
           )}
 

@@ -672,7 +672,7 @@ html.theme-terminal body {
 }
 
 /* ============================================================
- * Variant C — "Founder's Desk"
+ * Variant C – "Founder's Desk"
  * Warm operator's terminal: dense, JetBrains Mono numerics,
  * mustard accent, sage/terracotta deltas.
  * ============================================================ */
@@ -987,7 +987,7 @@ html.theme-warm body {
   background-color: rgba(198, 106, 61, 0.12) !important;
 }
 
-/* Page background — overrides bg-finance-canvas on Layout root */
+/* Page background – overrides bg-finance-canvas on Layout root */
 .theme-warm .bg-finance-canvas { background-color: var(--c-bg) !important; }
 .theme-warm.dark { color-scheme: dark; }
 
@@ -996,7 +996,7 @@ html.theme-warm body {
 .theme-warm main .bg-slate-200\/60 { background-color: var(--c-surface-2) !important; }
 
 /* ============================================================
- * Variant D — "Editorial Brutalist"
+ * Variant D – "Editorial Brutalist"
  * Swiss editorial × brutalist hard edges.
  * Cream paper, hairline black borders, Fraunces hero numerals.
  * ============================================================ */
@@ -1386,7 +1386,7 @@ html.theme-editorial body {
 }
 
 /* ============================================================
- * Variant E — "Paragon Fiskalny"
+ * Variant E – "Paragon Fiskalny"
  * Fiscal-receipt ledger: cool paper, register green, fiscal red
  * reserved strictly for corrections/refunds. Tabular mono figures.
  * ============================================================ */
@@ -1775,7 +1775,7 @@ html.theme-paragon body {
 }
 
 /* ============================================================
- * Variant F — "Skarbiec"
+ * Variant F – "Skarbiec"
  * Financial Vault, made visible: graphite-green near-black,
  * one cold steel-blue accent, sage/brick semantic deltas.
  * ============================================================ */

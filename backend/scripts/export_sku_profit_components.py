@@ -144,6 +144,10 @@ def _serialize_row(row, account_id: int, cost_updated_at: dict[tuple[str, str], 
         "commission_refunds_amount": row.commission_refunds_amount,
         "cost_multiplier": row.cost_multiplier,
         "encrypted_cost": envelope,
+        # Optional since 1.4: encrypted cost history valid on the sale dates, with the
+        # share of cogs_units priced by each entry. Consumers without support keep using
+        # encrypted_cost (current cost); the format version deliberately stays 1.
+        "cost_segments": getattr(row, "cost_segments", None),
         "cost_updated_at": updated_at.isoformat() if updated_at is not None else None,
     }
 

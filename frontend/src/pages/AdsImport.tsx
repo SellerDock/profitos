@@ -4,7 +4,7 @@ import { Upload, Trash2, AlertTriangle, CheckCircle2, FileText, RefreshCw } from
 import { adsImportApi, accountsApi, type AdsImportResult, type AdsImportListEntry } from '../api/client'
 
 function formatDate(iso: string | null | undefined): string {
-  if (!iso) return '—'
+  if (!iso) return '–'
   return new Date(iso).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' })
 }
 

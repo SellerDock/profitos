@@ -181,7 +181,7 @@ export function FinancialVaultProvider({ children }: { children: React.ReactNode
     try {
       keyB64 = await requestKey()
     } catch (err) {
-      // Zmieniono biometrię w systemie — natywny blob jest już skasowany.
+      // Zmieniono biometrię w systemie – natywny blob jest już skasowany.
       if (err instanceof Error && err.message === 'key_invalidated') {
         setNativeAvailable(false)
         await clearStoredKey()

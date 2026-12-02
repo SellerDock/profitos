@@ -148,7 +148,7 @@ def _parse_rows_from_csv(content: bytes) -> list[dict]:
                     return rows
         except (UnicodeDecodeError, Exception):
             continue
-    raise ValueError("Cannot decode CSV — tried UTF-8 and cp1250")
+    raise ValueError("Cannot decode CSV – tried UTF-8 and cp1250")
 
 
 def _parse_rows_from_xlsx(content: bytes) -> list[dict]:

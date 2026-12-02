@@ -36,7 +36,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await applyUser(current)
     } catch {
       // Session cookie missing/expired: try ONE silent refresh via the
-      // device-session refresh token before giving up. No retry loop —
+      // device-session refresh token before giving up. No retry loop –
       // if the refresh call itself fails, the user is simply logged out.
       try {
         await refreshSession()

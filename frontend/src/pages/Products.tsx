@@ -251,7 +251,7 @@ function CostHistoryPanel({ sku, onDelete, onAdd, adding }: {
           {sku.cost_history.map(h => (
             <div key={h.id} className="flex items-center justify-between text-xs">
               <span className="text-slate-300 font-mono w-20">
-                {historyCosts[h.id] != null ? `${f(visibleCost(historyCosts[h.id], sku.vat_rate, financialDisplay.showNet) ?? 0)} zł` : '—'}
+                {historyCosts[h.id] != null ? `${f(visibleCost(historyCosts[h.id], sku.vat_rate, financialDisplay.showNet) ?? 0)} zł` : '–'}
               </span>
               <span className="text-slate-500">
                 {h.valid_from} → {h.valid_to ?? '∞'}
@@ -803,7 +803,7 @@ function ProductCard({ p, cost, saving, selected, showNet, unlocked, addingHisto
           <div className="grid grid-cols-3 gap-3 text-[11px]">
             <div>
               <p className="text-slate-500">Wpisów historii</p>
-              <p className="text-slate-300 tabular-nums">{p.cost_history.length || '—'}</p>
+              <p className="text-slate-300 tabular-nums">{p.cost_history.length || '–'}</p>
             </div>
           </div>
           <CostHistoryPanel
@@ -1168,7 +1168,7 @@ export default function Products() {
               <tr><td colSpan={8} className="py-10 text-center"><Loader2 size={20} className="animate-spin mx-auto text-slate-600" /></td></tr>
             ) : filtered.length === 0 ? (
               <tr><td colSpan={8} className="py-10 text-center text-slate-500">
-                {search ? 'Brak wyników' : selectedAccountId ? 'Brak produktów dla tego konta' : 'Brak produktów — auto-importuj SKU z Allegro'}
+                {search ? 'Brak wyników' : selectedAccountId ? 'Brak produktów dla tego konta' : 'Brak produktów – auto-importuj SKU z Allegro'}
               </td></tr>
             ) : pagedProducts.map((p: ProductManageRow) => {
               const expanded = expandedIds.has(p.id)
@@ -1212,7 +1212,7 @@ export default function Products() {
                     <InlineCell value={p.target_margin_pct} saving={saving} suffix="%"
                       onSave={v => patchMutation.mutate({ id: p.id, data: { target_margin_pct: v } })} />
                   </td>
-                  <td className="px-3 py-2.5 text-right text-slate-500">{p.cost_history.length || '—'}</td>
+                  <td className="px-3 py-2.5 text-right text-slate-500">{p.cost_history.length || '–'}</td>
                 </tr>,
                 expanded && (
                   <tr key={`${p.id}-detail`} className="border-t border-slate-700/20">
@@ -1244,7 +1244,7 @@ export default function Products() {
           ))
         ) : filtered.length === 0 ? (
           <div className="rounded-xl border border-slate-700/60 bg-slate-800/40 p-10 text-center text-slate-500">
-            {search ? 'Brak wyników' : selectedAccountId ? 'Brak produktów dla tego konta' : 'Brak produktów — auto-importuj SKU z Allegro'}
+            {search ? 'Brak wyników' : selectedAccountId ? 'Brak produktów dla tego konta' : 'Brak produktów – auto-importuj SKU z Allegro'}
           </div>
         ) : pagedProducts.map((p: ProductManageRow) => (
           <ProductCard

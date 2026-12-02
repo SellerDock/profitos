@@ -23,9 +23,9 @@ describe('formatNumber', () => {
 
 describe('f', () => {
   it('renders null/undefined/NaN as dash', () => {
-    expect(f(null)).toBe('—')
-    expect(f(undefined)).toBe('—')
-    expect(f('abc')).toBe('—')
+    expect(f(null)).toBe('–')
+    expect(f(undefined)).toBe('–')
+    expect(f('abc')).toBe('–')
   })
   it('formats numbers and numeric strings', () => {
     expect(f('12.5')).toBe('12,50')
@@ -50,10 +50,10 @@ describe('num / sumMoney', () => {
 
 describe('pct', () => {
   it('renders falsy input as dash', () => {
-    expect(pct(null)).toBe('—')
-    expect(pct(undefined)).toBe('—')
-    expect(pct(0)).toBe('—')
-    expect(pct('')).toBe('—')
+    expect(pct(null)).toBe('–')
+    expect(pct(undefined)).toBe('–')
+    expect(pct(0)).toBe('–')
+    expect(pct('')).toBe('–')
   })
   it('keeps the truthy-string quirk: "0" renders as 0,00%', () => {
     expect(pct('0')).toBe('0,00%')
@@ -107,8 +107,8 @@ describe('VAT math', () => {
 
 describe('money core and wrappers', () => {
   it('renders zero as dash by default (Dashboard) or 0,00 zł on demand (Orders)', () => {
-    expect(pln('0')).toBe('—')
-    expect(pln(null)).toBe('—')
+    expect(pln('0')).toBe('–')
+    expect(pln(null)).toBe('–')
     expect(pln('0', 'zero')).toBe('0,00 zł')
     expect(pln(null, 'zero')).toBe('0,00 zł')
     expect(money(0, { zero: 'zero', suffix: 'EUR' })).toBe('0,00 EUR')
@@ -116,33 +116,33 @@ describe('money core and wrappers', () => {
   it('formats plain / signed / suffixed values', () => {
     expect(pln('12.3')).toBe('12,30 zł')
     expect(fCurrency('12.3', 'EUR')).toBe('12,30 EUR')
-    expect(fCurrency('', 'EUR')).toBe('—')
+    expect(fCurrency('', 'EUR')).toBe('–')
     expect(neg('7')).toBe('-7,00 zł')
-    expect(neg(0)).toBe('—')
+    expect(neg(0)).toBe('–')
     expect(pos('12.5')).toBe('+12,50 zł')
-    expect(pos('0')).toBe('—')
+    expect(pos('0')).toBe('–')
     expect(profitMoney('5', 'EUR')).toBe('5,00 EUR')
-    expect(profitMoney(0)).toBe('—')
+    expect(profitMoney(0)).toBe('–')
     expect(costMoney('5')).toBe('-5,00 zł')
     expect(costMoney('5', 'EUR')).toBe('-5,00 EUR')
   })
   it('costPln uses the Unicode minus (U+2212) and dash for zero', () => {
     expect(costPln('12.3')).toBe('−12,30 zł')
-    expect(costPln(0)).toBe('—')
-    expect(costPln(null)).toBe('—')
+    expect(costPln(0)).toBe('–')
+    expect(costPln(null)).toBe('–')
     // negative input keeps its own sign after the Unicode minus (unchanged behavior)
     expect(costPln('-5')).toBe('−-5,00 zł')
   })
   it('keeps the NaN-string quirk: body falls back to the f() dash', () => {
-    expect(pln('abc')).toBe('— zł')
-    expect(costMoney('abc')).toBe('-— zł')
+    expect(pln('abc')).toBe('– zł')
+    expect(costMoney('abc')).toBe('-– zł')
   })
 })
 
 describe('vatMoney', () => {
   it('renders zero as dash by default (Dashboard variant)', () => {
-    expect(vatMoney(0)).toEqual({ text: '—', title: undefined, value: 0 })
-    expect(vatMoney(null)).toEqual({ text: '—', title: undefined, value: 0 })
+    expect(vatMoney(0)).toEqual({ text: '–', title: undefined, value: 0 })
+    expect(vatMoney(null)).toEqual({ text: '–', title: undefined, value: 0 })
   })
   it('renders zero as 0,00 zł in the Orders variant (zero: "zero")', () => {
     expect(vatMoney(0, { zero: 'zero' }).text).toBe('0,00 zł')
@@ -192,8 +192,8 @@ describe('signedVatMoney', () => {
   })
   it('renders zero/positive values with minus', () => {
     expect(signedVatMoney('50').text).toBe('-50,00 zł')
-    expect(signedVatMoney(0).text).toBe('—')
-    expect(signedVatMoney(null).text).toBe('—')
+    expect(signedVatMoney(0).text).toBe('–')
+    expect(signedVatMoney(null).text).toBe('–')
   })
   it('respects the currency suffix', () => {
     expect(signedVatMoney('-50', { suffix: 'EUR' }).text).toBe('+50,00 EUR')

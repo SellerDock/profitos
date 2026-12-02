@@ -3,10 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, ChevronDown, ChevronUp, ChevronRight, Search, X, ChevronsUpDown, Info, PieChart, Download, Columns3 } from 'lucide-react'
 import { dashboardApi, accountsApi, productsApi, type PeriodKey, type PnLSummary, type DashboardProductRow, type ProductDetail } from '../api/client'
 import { useFinancialVault } from '../context/FinancialVaultContext'
+import { useCostBasis } from '../context/CostBasisContext'
+import { unitCostFromSegments } from '../utils/costSegments'
 import { useFinancialDisplayMode } from '../context/FinancialDisplayModeContext'
 import { computeFinancials, decryptCost, encryptCost, skuCostAad, skuCostHistoryAad } from '../crypto/financialVault'
 import { waitForBrowserIdle, yieldToBrowser } from '../utils/browserYield'
 import { summarizeProductRows } from '../utils/costCompleteness'
+import { calculateUnallocatedCosts } from '../utils/unallocatedCosts'
 import { allegroCostForMode, allegroAdjustmentForMode } from '../utils/allegroCostMode'
 import { EmptyDashboard } from '../components/EmptyDashboard'
 import {
@@ -15,15 +18,30 @@ import {
 } from '../utils/money'
 
 // ── Formatting ────────────────────────────────────────────────────────────────
-// Money/VAT formatters are shared — see utils/money (behavior preserved 1:1,
-// including the Dashboard default of rendering zero amounts as '—').
-type FinancialProductRow = DashboardProductRow & { cost_per_unit?: string }
+// Money/VAT formatters are shared – see utils/money (behavior preserved 1:1,
+// including the Dashboard default of rendering zero amounts as '–').
+type FinancialProductRow = DashboardProductRow & { cost_per_unit?: string; beforeHistoryUnits?: number }
 type DecryptProgress = { label: string; done: number; total: number } | null
 type FinancialSummaryCache = { cacheKey: string; value: PnLSummary }
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const
 const EMPTY_PRODUCTS: DashboardProductRow[] = []
 const profitLabel = (showNet: boolean) => showNet ? 'Zysk netto' : 'Zysk brutto'
 const costCoverageNote = (data: PnLSummary) => `Produkty bez kosztu zakupu: ${data.missing_cost_rows} (koszt ma ${data.cost_coverage_pct == null ? '–' : f(data.cost_coverage_pct, 1) + '%'} przychodu)`
+function CostBasisNote({ data }: { data: PnLSummary }) {
+  const { isHistorical } = useCostBasis()
+  const note = isHistorical
+    ? ((data.before_history_units ?? 0) > 0 ? `Sprzedaż sprzed historii kosztów wyceniona najstarszym znanym kosztem: ${data.before_history_units} szt.` : null)
+    : 'Wynik wg obecnych kosztów zakupu – nie dla okresów historycznych.'
+  return note ? <p className="text-xs text-slate-400 mt-1">{note}</p> : null
+}
+
+function UnallocatedCostsNote({ data, currency }: { data: PnLSummary; currency: string }) {
+  const impact = Number(data.unallocated_profit_impact ?? 0)
+  return Math.abs(impact) >= 1  // below 1 zł this is only per-row rounding noise; it still enters the profit
+    ? <p className="text-xs text-slate-400 mt-1">Koszty nieprzypisane do produktów: {profitMoney(impact, currency)}</p>
+    : null
+}
+
 const profitPerUnitLabel = (showNet: boolean) => showNet ? 'Zysk netto / szt.' : 'Zysk brutto / szt.'
 
 const ADS_IMP_INFO = 'Koszt Allegro Ads z zaimportowanego pliku statystyk ofert. To jest podstawowe źródło przypisania kosztu reklamy do konkretnych ofert/SKU.'
@@ -62,6 +80,7 @@ async function decryptProductRows(
   rows: DashboardProductRow[],
   key: CryptoKey,
   isVatPayer: boolean,
+  isHistorical: boolean,
   onProgress?: (done: number, total: number) => void,
   shouldCancel?: () => boolean,
 ): Promise<FinancialProductRow[]> {
@@ -71,7 +90,10 @@ async function decryptProductRows(
   for (let i = 0; i < rows.length; i += 1) {
     if (shouldCancel?.()) return next
     const p = rows[i]
-    const rawUnitCost = await decryptCost(key, p.encrypted_cost)
+    const segmentCost = isHistorical && p.cost_segments?.length
+      ? await unitCostFromSegments(p.cost_segments, envelope => decryptCost(key, envelope))
+      : null
+    const rawUnitCost = segmentCost ? segmentCost.unitCost : await decryptCost(key, p.encrypted_cost)
     const costMultiplier = Number(p.cost_multiplier ?? 1)
     const unitCost = rawUnitCost == null ? null : rawUnitCost * (Number.isFinite(costMultiplier) && costMultiplier > 0 ? costMultiplier : 1)
     if (shouldCancel?.()) return next
@@ -86,7 +108,7 @@ async function decryptProductRows(
       revenue,
       units: p.units_sold,
       costUnits: Number(p.cogs_units ?? p.units_sold),
-      unitCost: unitCostForMode,
+      unitCost: unitCostForMode ?? (Number(p.cogs_units ?? p.units_sold) === 0 ? 0 : null),
       totalAllegro,
       priceAdjust,
       campaignBonus,
@@ -95,6 +117,7 @@ async function decryptProductRows(
     })
     next.push({
       ...p,
+      beforeHistoryUnits: segmentCost?.beforeHistoryUnits ?? 0,
       cost_per_unit: unitCostForMode == null ? undefined : String(unitCostForMode),
       cogs: metrics.cogs == null ? null : String(metrics.cogs),
       profit_net: metrics.profit == null ? null : String(metrics.profit),
@@ -113,28 +136,34 @@ async function buildFinancialSummary(
   rows: DashboardProductRow[],
   key: CryptoKey,
   isVatPayer: boolean,
+  isHistorical: boolean,
+  search: string,
   onProgress?: (done: number, total: number) => void,
   shouldCancel?: () => boolean,
 ): Promise<PnLSummary> {
-  const financialRows = await decryptProductRows(rows, key, isVatPayer, onProgress, shouldCancel)
-  const { cogs, profit, revenueComplete, revenueTotal, missingCostRows, marginPct } = summarizeProductRows(
+  const financialRows = await decryptProductRows(rows, key, isVatPayer, isHistorical, onProgress, shouldCancel)
+  const { cogs, profit, revenueComplete, revenueTotal, missingCostRows } = summarizeProductRows(
     financialRows.map(r => ({
       revenue: Number(isVatPayer ? r.revenue_net : r.revenue_gross),
       cogs: r.cogs == null ? null : Number(r.cogs),
       profit: r.profit_net == null ? null : Number(r.profit_net),
     })),
   )
+  const { unallocatedProfitImpact } = calculateUnallocatedCosts(summary, rows, isVatPayer, search)
+  const adjustedProfit = profit + unallocatedProfitImpact
   const totalAllegro = missingCostRows > 0
     ? financialRows.reduce((sum, r) => sum + (r.profit_net == null ? 0 : allegroCostForMode(r.total_allegro_net, r.total_allegro, isVatPayer)), 0)
     : allegroCostForMode(summary.total_allegro_net, summary.total_allegro, isVatPayer)
   return {
     ...summary,
     cogs: String(cogs),
-    profit_net: String(profit),
-    margin_pct: marginPct == null ? null : String(marginPct),
+    profit_net: String(adjustedProfit),
+    unallocated_profit_impact: String(unallocatedProfitImpact),
+    margin_pct: revenueComplete > 0 ? String(adjustedProfit / revenueComplete * 100) : null,
     missing_cost_rows: missingCostRows,
+    before_history_units: financialRows.reduce((sum, row) => sum + (row.cogs == null ? 0 : row.beforeHistoryUnits ?? 0), 0),
     cost_coverage_pct: revenueTotal > 0 ? String(revenueComplete / revenueTotal * 100) : null,
-    roi_pct: cogs > 0 ? String((profit / cogs) * 100) : null,
+    roi_pct: cogs > 0 ? String((adjustedProfit / cogs) * 100) : null,
     kp_ratio: revenueComplete > 0 ? String((cogs / revenueComplete) * 100) : null,
     kcap_ratio: revenueComplete > 0 ? String(((cogs + totalAllegro) / revenueComplete) * 100) : null,
   }
@@ -147,6 +176,7 @@ function financialSummaryCacheKey(
   currency: string,
   search: string,
   isVatPayer: boolean,
+  isHistorical: boolean,
 ) {
   return [
     period,
@@ -154,6 +184,7 @@ function financialSummaryCacheKey(
     currency,
     search || '',
     isVatPayer ? 'net' : 'gross',
+    isHistorical ? 'historical' : 'current',
     summary.date_from,
     summary.date_to,
     summary.revenue_gross,
@@ -297,6 +328,8 @@ function SummaryTile({
               <p className="text-slate-500">{profitLabel(isVatPayer)}</p>
               <p className={`font-semibold ${profitColor}`}>{profitMoney(data!.profit_net, currency)}</p>
               {(data!.missing_cost_rows ?? 0) > 0 && <p className="text-xs text-slate-400">{costCoverageNote(data!)}</p>}
+              <UnallocatedCostsNote data={data!} currency={currency} />
+              <CostBasisNote data={data!} />
             </div>
             <div>
               <p className="text-slate-500">Marża</p>
@@ -323,7 +356,7 @@ function AccordionRow({ label, value, kind, subs, title }: {
   label: ReactNode; value: string; kind: RowKind; subs?: SubItem[]; title?: string
 }) {
   const [open, setOpen] = useState(false)
-  const isZero = value === '—'
+  const isZero = value === '–'
   const valColor = isZero ? 'text-slate-400' : KIND_COLOR[kind]
 
   if (!subs) {
@@ -357,7 +390,7 @@ function AccordionRow({ label, value, kind, subs, title }: {
       {open && (
         <div className="ml-5 mt-0.5 mb-1 border-l border-slate-200 pl-3 space-y-0.5">
           {subs.map(s => {
-            const subZero = s.value === '—'
+            const subZero = s.value === '–'
             return (
               <div key={s.label} className="flex justify-between items-center gap-2 text-xs">
                 <span className={`min-w-0 ${subZero ? 'text-slate-300' : 'text-slate-500'}`}>
@@ -385,7 +418,7 @@ function AccordionRow({ label, value, kind, subs, title }: {
 }
 
 // ── Expanded detail panel ─────────────────────────────────────────────────────
-function DetailPanel({ data, color, isVatPayer }: { data: PnLSummary; color: string; isVatPayer: boolean }) {
+function DetailPanel({ data, color, isVatPayer, currency }: { data: PnLSummary; color: string; isVatPayer: boolean; currency: string }) {
   const requiredCosts = sumMoney(data.commission_cost)
   const deliveryCosts = sumMoney(data.smart_shipping_cost)
   const smartForecastCosts = sumMoney(data.smart_forecast_cost)
@@ -398,7 +431,7 @@ function DetailPanel({ data, color, isVatPayer }: { data: PnLSummary; color: str
     data.coins_cost,
   )
   const allegroRebates = sumMoney(data.price_adjust_cost, data.campaign_bonus, data.refund_commission, data.commission_refunds_amount)
-  const accountCosts = sumMoney(data.protect_cost, data.local_cost, data.subscription_cost)
+  const accountCosts = sumMoney(data.protect_cost, data.local_cost, data.subscription_cost, data.other_cost)
   const buyerShippingCosts = sumMoney(data.foreign_shipping_cost, data.shipping_passthrough_cost)
   const neutralCancelledInfo = sumMoney(data.neutral_cancelled_value)
 
@@ -409,8 +442,8 @@ function DetailPanel({ data, color, isVatPayer }: { data: PnLSummary; color: str
         {/* P&L breakdown with accordion */}
         <div>
           <p className={`text-xs font-semibold uppercase tracking-wide mb-3 ${color}`}>
-            Rozkład wyniku — {data.period_label}
-            <span className="ml-2 font-normal normal-case text-slate-400 tracking-normal" title="Koszty zamówień (wysyłka, prowizje, monety, wyrównania) atrybuowane do daty zakupu. Subskrypcje, kampanie i opłaty konta — do daty obciążenia.">
+            Rozkład wyniku – {data.period_label}
+            <span className="ml-2 font-normal normal-case text-slate-400 tracking-normal" title="Koszty zamówień (wysyłka, prowizje, monety, wyrównania) atrybuowane do daty zakupu. Subskrypcje, kampanie i opłaty konta – do daty obciążenia.">
               <Info size={11} className="inline mb-0.5 text-slate-400" />
             </span>
           </p>
@@ -501,12 +534,12 @@ function DetailPanel({ data, color, isVatPayer }: { data: PnLSummary; color: str
               title={vatMoney(data.returns_goods_value, { isVatPayer }).title}
               kind="info"
               subs={[
-                { label: 'Przyznane zgłoszenia', value: data.returns_count > 0 ? String(data.returns_count) : '—' },
-                { label: 'Przyznane sztuki', value: data.returns_units > 0 ? String(data.returns_units) : '—' },
-                { label: 'W trakcie zgłoszenia', value: data.returns_pending_count > 0 ? String(data.returns_pending_count) : '—' },
-                { label: 'W trakcie sztuki', value: data.returns_pending_units > 0 ? String(data.returns_pending_units) : '—' },
-                { label: 'Odrzucone zgłoszenia', value: data.returns_rejected_count > 0 ? String(data.returns_rejected_count) : '—' },
-                { label: 'Odrzucone sztuki', value: data.returns_rejected_units > 0 ? String(data.returns_rejected_units) : '—' },
+                { label: 'Przyznane zgłoszenia', value: data.returns_count > 0 ? String(data.returns_count) : '–' },
+                { label: 'Przyznane sztuki', value: data.returns_units > 0 ? String(data.returns_units) : '–' },
+                { label: 'W trakcie zgłoszenia', value: data.returns_pending_count > 0 ? String(data.returns_pending_count) : '–' },
+                { label: 'W trakcie sztuki', value: data.returns_pending_units > 0 ? String(data.returns_pending_units) : '–' },
+                { label: 'Odrzucone zgłoszenia', value: data.returns_rejected_count > 0 ? String(data.returns_rejected_count) : '–' },
+                { label: 'Odrzucone sztuki', value: data.returns_rejected_units > 0 ? String(data.returns_rejected_units) : '–' },
               ]}
             />
 
@@ -535,13 +568,16 @@ function DetailPanel({ data, color, isVatPayer }: { data: PnLSummary; color: str
                 { label: 'Allegro Protect', value: vatMoney(data.protect_cost, { isVatPayer, sign: 'minus' }).text, title: vatMoney(data.protect_cost, { isVatPayer }).title, code: 'INS' },
                 { label: 'Dopłata lokalna', value: vatMoney(data.local_cost, { isVatPayer, sign: 'minus' }).text, title: vatMoney(data.local_cost, { isVatPayer }).title, code: 'ALC/ALS/ALK/ALI/ALL/ALP' },
                 { label: 'Abonament', value: vatMoney(data.subscription_cost, { isVatPayer, sign: 'minus' }).text, title: vatMoney(data.subscription_cost, { isVatPayer }).title, code: 'SB*/SH*/ST*/ILF/ABO' },
+                ...(Number(data.other_cost) ? [{ label: 'Inne opłaty Allegro', value: vatMoney(data.other_cost, { isVatPayer, sign: 'minus' }).text, title: vatMoney(data.other_cost, { isVatPayer }).title }] : []),
               ]}
             />
 
-            {/* COGS — no subs */}
+            {!!data.unknown_billing_types?.length && <p className="text-xs text-slate-500">Nierozpoznane kody opłat: {data.unknown_billing_types.join(', ')} – sprawdź klasyfikację.</p>}
+
+            {/* COGS – no subs */}
             <AccordionRow label="Koszt sprzedanych produktów" value={neg(data.cogs)} kind="neg" />
 
-            {/* 9. Neutralne anulacje — visually distinct */}
+            {/* 9. Neutralne anulacje – visually distinct */}
             <div className="mt-2 pt-2 border-t border-slate-200">
               <AccordionRow
                 label="Neutralne anulacje / nieopłacone"
@@ -549,17 +585,17 @@ function DetailPanel({ data, color, isVatPayer }: { data: PnLSummary; color: str
                 title={vatMoney(String(neutralCancelledInfo), { isVatPayer }).title}
                 kind="info"
                 subs={[
-                  { label: 'Anulowane zamówienia', value: data.neutral_cancelled_orders_count > 0 ? String(data.neutral_cancelled_orders_count) : '—' },
-                  { label: 'Sztuki', value: data.neutral_cancelled_units > 0 ? String(data.neutral_cancelled_units) : '—' },
+                  { label: 'Anulowane zamówienia', value: data.neutral_cancelled_orders_count > 0 ? String(data.neutral_cancelled_orders_count) : '–' },
+                  { label: 'Sztuki', value: data.neutral_cancelled_units > 0 ? String(data.neutral_cancelled_units) : '–' },
                   { label: 'Wartość zamówień', value: vatMoney(data.neutral_cancelled_value, { isVatPayer, sign: 'minus' }).text, title: vatMoney(data.neutral_cancelled_value, { isVatPayer }).title },
                 ]}
               />
               <p className="text-[10px] text-slate-400 pl-4 mt-0.5 italic">
-                Wartości kontrolne — nie wliczane do przychodu, kosztów ani zwrotów klasycznych.
+                Wartości kontrolne – nie wliczane do przychodu, kosztów ani zwrotów klasycznych.
               </p>
             </div>
 
-            {/* 10. Koszty ponoszone przez kupującego — visually distinct */}
+            {/* 10. Koszty ponoszone przez kupującego – visually distinct */}
             <div className="mt-2 pt-2 border-t border-slate-200">
               <AccordionRow
                 label="Koszty dostaw rozliczane przez Allegro"
@@ -571,7 +607,7 @@ function DetailPanel({ data, color, isVatPayer }: { data: PnLSummary; color: str
                 ]}
               />
               <p className="text-[10px] text-slate-400 pl-4 mt-0.5 italic">
-                Wartości informacyjne — nie wliczane do zysku; nie obejmują kosztów dostaw rozliczanych poza Allegro.
+                Wartości informacyjne – nie wliczane do zysku; nie obejmują kosztów dostaw rozliczanych poza Allegro.
               </p>
             </div>
 
@@ -583,6 +619,8 @@ function DetailPanel({ data, color, isVatPayer }: { data: PnLSummary; color: str
               </span>
             </div>
             {(data.missing_cost_rows ?? 0) > 0 && <p className="text-xs text-slate-400 mt-1">{costCoverageNote(data)}</p>}
+            <UnallocatedCostsNote data={data} currency={currency} />
+            <CostBasisNote data={data} />
           </div>
         </div>
 
@@ -669,7 +707,7 @@ function PeriodComparisonChart({
   const step = rows.length <= 1 ? plot.width : plot.width / (rows.length - 1)
   const profitBarWidth = Math.max(3, Math.min(34, step - 1, Math.max(8, step * 0.56)))
   const showPointLabel = (index: number) => rows.length <= 10 || index === 0 || index === rows.length - 1 || index % 5 === 0
-  // On narrow screens (~390px) all labels of a ≤10-point chart overlap — keep first/last and every other one.
+  // On narrow screens (~390px) all labels of a ≤10-point chart overlap – keep first/last and every other one.
   const hideLabelOnMobile = (index: number) =>
     rows.length > 6 && rows.length <= 10 && index % 2 === 1 && index !== rows.length - 1
   const showCards = rows.length <= 10
@@ -842,7 +880,7 @@ function CostStructureChart({
     { label: 'Smart i fulfillment', value: Math.max(0, visibleCost(sumMoney(summary.smart_shipping_cost, summary.fulfillment), isVatPayer)), color: '#7c3aed' },
     {
       label: 'Pozostałe',
-      value: Math.max(0, visibleCost(sumMoney(summary.featuring_cost, summary.coins_cost, summary.protect_cost, summary.local_cost, summary.subscription_cost), isVatPayer)),
+      value: Math.max(0, visibleCost(sumMoney(summary.featuring_cost, summary.coins_cost, summary.protect_cost, summary.local_cost, summary.subscription_cost, summary.other_cost), isVatPayer)),
       color: '#64748b',
     },
   ].filter(item => item.value > 0.005)
@@ -925,7 +963,7 @@ function CostStructureChart({
 
 // ── Product detail side panel ─────────────────────────────────────────────────
 // ── P&L Modal helpers ─────────────────────────────────────────────────────────
-/** Flat P&L row — plain line or indented sub-item */
+/** Flat P&L row – plain line or indented sub-item */
 function PnLLine({ label, code, val, cl, sub = false, title, info }: {
   label: string; code?: string; val: string; cl: string; sub?: boolean; title?: string; info?: string
 }) {
@@ -997,6 +1035,7 @@ function ProductDetailModal({
   dateFrom?: string; dateTo?: string; onClose: () => void
 }) {
   const queryClient = useQueryClient()
+  const { isHistorical } = useCostBasis()
   const { data: rawDetail, isLoading, isError } = useQuery({
     queryKey: ['product-detail', sku_key, period, accountId, currency, dateFrom, dateTo],
     queryFn: () => dashboardApi.productDetail(sku_key, period, accountId, currency, dateFrom, dateTo),
@@ -1045,7 +1084,9 @@ function ProductDetailModal({
         setDetail(rawDetail)
         return
       }
-      const rawUnitCost = await decryptCost(vault.key, rawDetail.encrypted_cost)
+      const rawUnitCost = isHistorical && rawDetail.cost_segments?.length
+        ? (await unitCostFromSegments(rawDetail.cost_segments, envelope => decryptCost(vault.key!, envelope))).unitCost
+        : await decryptCost(vault.key, rawDetail.encrypted_cost)
       const costMultiplier = Number(rawDetail.cost_multiplier ?? 1)
       const unitCost = rawUnitCost == null ? null : rawUnitCost * (Number.isFinite(costMultiplier) && costMultiplier > 0 ? costMultiplier : 1)
       const unitCostForMode = unitCost == null ? null : visibleUnitCost(unitCost, rawDetail.vat_rate, isVatPayer)
@@ -1073,7 +1114,7 @@ function ProductDetailModal({
     }
     run().catch(() => setDetail(rawDetail ?? null))
     return () => { cancelled = true }
-  }, [isVatPayer, rawDetail, vault.key])
+  }, [isHistorical, isVatPayer, rawDetail, vault.key])
 
   const d = detail ?? rawDetail
   const profitCl = !d?.profit_net ? 'text-slate-400'
@@ -1100,14 +1141,14 @@ function ProductDetailModal({
     d.coins_cost,
   ) : 0
   const allegroRebatesModal = d ? sumMoney(d.price_adjust_cost, d.campaign_bonus, d.refund_commission, d.commission_refunds_amount) : 0
-  const accountCostsModal = d ? sumMoney(d.protect_cost, d.local_cost, d.subscription_cost) : 0
+  const accountCostsModal = d ? sumMoney(d.protect_cost, d.local_cost, d.subscription_cost, d.other_cost) : 0
   const classicReturnsModal = d ? sumMoney(d.returns_goods_value) : 0
 
   const kpiItems = d ? [
     { label: isVatPayer ? 'Sprzedaż netto' : 'Sprzedaż brutto', val: vatMoney(d.revenue_gross, { net: d.revenue_net, isVatPayer }).text, title: vatMoney(d.revenue_gross, { isVatPayer }).title, cl: 'text-white' },
     { label: 'Sztuki',          val: String(d.units_sold),        cl: 'text-white' },
     { label: 'Marża',           val: pct(d.margin_pct),           cl: profitCl },
-    { label: profitLabel(isVatPayer), val: d.profit_net ? `${f(d.profit_net)} zł` : '—', cl: profitCl },
+    { label: profitLabel(isVatPayer), val: d.profit_net ? `${f(d.profit_net)} zł` : '–', cl: profitCl },
   ] : []
 
   return (
@@ -1267,12 +1308,13 @@ function ProductDetailModal({
                   <PnLLine label="Allegro Protect" code="INS" val={minusVal(d.protect_cost)} cl={nc(d.protect_cost)} sub />
                   <PnLLine label="Dopłata lokalna" code="ALC/ALS/ALK/ALI/ALL/ALP" val={minusVal(d.local_cost)} cl={nc(d.local_cost)} sub />
                   <PnLLine label="Abonament" code="SB*/SH*/ST*/ILF/ABO" val={minusVal(d.subscription_cost)} cl={nc(d.subscription_cost)} sub />
+                  {Number(d.other_cost) !== 0 && !!d.other_cost && <PnLLine label="Inne opłaty Allegro" val={minusVal(d.other_cost)} cl={nc(d.other_cost)} sub />}
                 </PnLSection>
 
                 {/* COGS */}
                 <PnLLine label="Koszt sprzedanych produktów" val={minusVal(d.cogs)} cl={nc(d.cogs)} />
 
-                {/* 9. Koszty ponoszone przez kupującego — visually distinct */}
+                {/* 9. Koszty ponoszone przez kupującego – visually distinct */}
                 <div className="mt-3 pt-2 border-t border-slate-700/50">
                   <p className="text-[10px] text-slate-500 uppercase tracking-wide mb-1">Koszty dostaw rozliczane przez Allegro</p>
                   <PnLLine
@@ -1288,7 +1330,7 @@ function ProductDetailModal({
                     cl="text-slate-500"
                   />
                   <p className="text-[10px] text-slate-600 italic mt-0.5">
-                    Wartości informacyjne — nie wliczane do zysku; nie obejmują kosztów dostaw rozliczanych poza Allegro.
+                    Wartości informacyjne – nie wliczane do zysku; nie obejmują kosztów dostaw rozliczanych poza Allegro.
                   </p>
                 </div>
 
@@ -1312,8 +1354,8 @@ function ProductDetailModal({
                 <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-800 pt-3 text-xs sm:grid-cols-3">
                   {[
                     ['Cena sprzedaży', `${f(d.sell_price)} zł`],
-                    ['Koszt zakupu',   (d as any).cost_per_unit ? `${f((d as any).cost_per_unit)} zł` : '—'],
-                    ['Zysk / szt.',    (d as any).profit_per_unit ? `${f((d as any).profit_per_unit)} zł` : '—'],
+                    ['Koszt zakupu',   (d as any).cost_per_unit ? `${f((d as any).cost_per_unit)} zł` : '–'],
+                    ['Zysk / szt.',    (d as any).profit_per_unit ? `${f((d as any).profit_per_unit)} zł` : '–'],
                   ].map(([label, val]) => (
                     <div key={label}>
                       <p className="text-slate-600 mb-0.5">{label}</p>
@@ -1436,7 +1478,7 @@ function DashboardProductCard({ p, isVatPayer, onClick }: {
         <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">
           <div>
             <p className="text-[11px] text-slate-500">Zwroty</p>
-            <p className="text-sm font-medium text-slate-500 tabular-nums">{p.returns_units || '—'}</p>
+            <p className="text-sm font-medium text-slate-500 tabular-nums">{p.returns_units || '–'}</p>
           </div>
           <div>
             <p className="text-[11px] text-slate-500">Ads</p>
@@ -1450,13 +1492,13 @@ function DashboardProductCard({ p, isVatPayer, onClick }: {
           <div>
             <p className="text-[11px] text-slate-500">COGS</p>
             <p className="text-sm font-medium text-finance-amber tabular-nums">
-              {Number(p.cogs) > 0 ? `-${f(p.cogs)} zł` : '—'}
+              {Number(p.cogs) > 0 ? `-${f(p.cogs)} zł` : '–'}
             </p>
           </div>
           <div>
             <p className="text-[11px] text-slate-500">{profitPerUnitLabel(isVatPayer)}</p>
             <p className="text-sm font-medium text-slate-500 tabular-nums">
-              {p.profit_per_unit ? `${f(p.profit_per_unit)} zł` : '—'}
+              {p.profit_per_unit ? `${f(p.profit_per_unit)} zł` : '–'}
             </p>
           </div>
           <div>
@@ -1538,19 +1580,19 @@ type PdfColumn = {
 }
 
 const PDF_COLUMNS: PdfColumn[] = [
-  { key: 'name', label: () => 'Nazwa', align: 'left', value: row => row.name || '—' },
-  { key: 'sku_key', label: () => 'SKU', align: 'left', value: row => row.sku_key || '—' },
-  { key: 'ean', label: () => 'EAN', align: 'left', value: row => row.ean || '—' },
-  { key: 'sell_price', label: () => 'Cena', align: 'right', value: row => Number(row.sell_price) > 0 ? `${f(row.sell_price)} zł` : '—' },
-  { key: 'cost_per_unit', label: showNet => showNet ? 'Koszt netto / szt.' : 'Koszt brutto / szt.', align: 'right', value: row => Number(row.cost_per_unit) > 0 ? `${f(row.cost_per_unit)} zł` : '—' },
+  { key: 'name', label: () => 'Nazwa', align: 'left', value: row => row.name || '–' },
+  { key: 'sku_key', label: () => 'SKU', align: 'left', value: row => row.sku_key || '–' },
+  { key: 'ean', label: () => 'EAN', align: 'left', value: row => row.ean || '–' },
+  { key: 'sell_price', label: () => 'Cena', align: 'right', value: row => Number(row.sell_price) > 0 ? `${f(row.sell_price)} zł` : '–' },
+  { key: 'cost_per_unit', label: showNet => showNet ? 'Koszt netto / szt.' : 'Koszt brutto / szt.', align: 'right', value: row => Number(row.cost_per_unit) > 0 ? `${f(row.cost_per_unit)} zł` : '–' },
   { key: 'units_sold', label: () => 'Sztuki', align: 'right', value: row => String(row.units_sold) },
-  { key: 'returns_units', label: () => 'Zwroty', align: 'right', value: row => row.returns_units ? String(row.returns_units) : '—' },
+  { key: 'returns_units', label: () => 'Zwroty', align: 'right', value: row => row.returns_units ? String(row.returns_units) : '–' },
   { key: 'revenue', label: showNet => showNet ? 'Sprzedaż netto' : 'Sprzedaż brutto', align: 'right', value: (row, showNet) => vatMoney(row.revenue_gross, { net: row.revenue_net, isVatPayer: showNet }).text },
   { key: 'total_allegro', label: () => 'Koszty Allegro', align: 'right', value: row => costMoney(row.total_allegro_net) },
   { key: 'ads_cost', label: () => 'Reklamy', align: 'right', value: (row, showNet) => vatMoney(row.ads_cost, { isVatPayer: showNet, sign: 'minus' }).text },
-  { key: 'cogs', label: () => 'Koszt tow.', align: 'right', value: row => Number(row.cogs) > 0 ? `-${f(row.cogs)} zł` : '—' },
-  { key: 'profit_net', label: showNet => profitLabel(showNet), align: 'right', value: row => row.profit_net ? `${f(row.profit_net)} zł` : '—' },
-  { key: 'profit_per_unit', label: showNet => profitPerUnitLabel(showNet), align: 'right', value: row => row.profit_per_unit ? `${f(row.profit_per_unit)} zł` : '—' },
+  { key: 'cogs', label: () => 'Koszt tow.', align: 'right', value: row => Number(row.cogs) > 0 ? `-${f(row.cogs)} zł` : '–' },
+  { key: 'profit_net', label: showNet => profitLabel(showNet), align: 'right', value: row => row.profit_net ? `${f(row.profit_net)} zł` : '–' },
+  { key: 'profit_per_unit', label: showNet => profitPerUnitLabel(showNet), align: 'right', value: row => row.profit_per_unit ? `${f(row.profit_per_unit)} zł` : '–' },
   { key: 'margin_pct', label: () => 'Marża', align: 'right', value: row => pct(row.margin_pct) },
   { key: 'roi_pct', label: () => 'ROI', align: 'right', value: row => pct(row.roi_pct) },
 ]
@@ -1672,6 +1714,7 @@ const CUSTOM_CFG = {
 export default function Dashboard() {
   const vault = useFinancialVault()
   const financialDisplay = useFinancialDisplayMode()
+  const { isHistorical } = useCostBasis()
   const [selectedPeriod, setSelectedPeriod] = useState<PeriodKey>('current_month')
   const [tileView, setTileView] = useState<TileView>('default')
   const [customFrom, setCustomFrom]   = useState('')
@@ -1866,7 +1909,7 @@ export default function Dashboard() {
     return merged
   }, [summaries, summaryComparisons])
   const productsRevision = useMemo(
-    () => products.map(p => `${p.sku_key}:${p.units_sold}:${p.cogs_units ?? ''}:${p.revenue_gross}:${p.total_allegro}:${p.encrypted_cost?.ciphertext ?? ''}:${p.cost_multiplier ?? 1}`).join(';'),
+    () => products.map(p => `${p.sku_key}:${p.units_sold}:${p.cogs_units ?? ''}:${p.revenue_gross}:${p.total_allegro}:${p.encrypted_cost?.ciphertext ?? ''}:${p.cost_multiplier ?? 1}:${JSON.stringify(p.cost_segments ?? null)}`).join(';'),
     [products],
   )
   const productsCacheKey = [
@@ -1874,6 +1917,7 @@ export default function Dashboard() {
     selectedAccount ?? 'all',
     selectedCurrency,
     isVatPayer ? 'net' : 'gross',
+    isHistorical ? 'historical' : 'current',
     search || '',
     isCustom ? customFrom : '',
     isCustom ? customTo : '',
@@ -1899,7 +1943,7 @@ export default function Dashboard() {
         setTableProgress(null)
         return
       }
-      const rows = await decryptProductRows(products, vault.key, isVatPayer, (done, total) => {
+      const rows = await decryptProductRows(products, vault.key, isVatPayer, isHistorical, (done, total) => {
         if (!cancelled) setTableProgress({ label: 'Odszyfrowuję tabelę produktów', done, total })
       }, () => cancelled)
       if (cancelled) return
@@ -1914,11 +1958,11 @@ export default function Dashboard() {
     return () => {
       cancelled = true
     }
-  }, [isVatPayer, products, productsCacheKey, productsData, vault.key])
+  }, [isHistorical, isVatPayer, products, productsCacheKey, productsData, vault.key])
 
   useEffect(() => {
     decryptedProductsCacheRef.current = {}
-  }, [isVatPayer, search, selectedAccount, selectedCurrency, vault.key])
+  }, [isHistorical, isVatPayer, search, selectedAccount, selectedCurrency, vault.key])
 
   useEffect(() => {
     financialSummariesRef.current = {}
@@ -1926,7 +1970,7 @@ export default function Dashboard() {
     financialDailyChartSummariesRef.current = {}
     setFinancialDailyChartSummaries({})
     setSummaryProgress(null)
-  }, [isVatPayer, selectedAccount, selectedCurrency, search, vault.key])
+  }, [isHistorical, isVatPayer, selectedAccount, selectedCurrency, search, vault.key])
 
   useEffect(() => {
     let cancelled = false
@@ -1935,14 +1979,14 @@ export default function Dashboard() {
       const cfg = PERIODS.find(p => p.key === period)
       const summary = (mergedSummaries?.[period] ?? summaries[period])
       if (!cfg || !summary) return
-      const cacheKey = financialSummaryCacheKey(period, summary, selectedAccount, selectedCurrency, search, isVatPayer)
+      const cacheKey = financialSummaryCacheKey(period, summary, selectedAccount, selectedCurrency, search, isVatPayer, isHistorical)
       const cached = financialSummariesRef.current[period]
       if (cached?.cacheKey === cacheKey) return
 
       if (showProgress && !cached?.value) setSummaryProgress({ label: `Odszyfrowuję kafelek: ${cfg.label}`, done: 0, total: 1 })
       const rows = await dashboardApi.products(period, selectedAccount, search || undefined, selectedCurrency)
       if (cancelled) return
-      const decrypted = await buildFinancialSummary(summary, rows, vault.key, isVatPayer, (done, total) => {
+      const decrypted = await buildFinancialSummary(summary, rows, vault.key, isVatPayer, isHistorical, search, (done, total) => {
         if (!cancelled && showProgress && !cached?.value) setSummaryProgress({ label: `Odszyfrowuję kafelek: ${cfg.label}`, done, total })
       }, () => cancelled)
       if (cancelled) return
@@ -1955,7 +1999,7 @@ export default function Dashboard() {
       if (!cancelled) setSummaryProgress(null)
     })
     return () => { cancelled = true }
-  }, [isVatPayer, mergedSummaries, selectedAccount, selectedCurrency, selectedPeriod, search, summaries, vault.key])
+  }, [isHistorical, isVatPayer, mergedSummaries, selectedAccount, selectedCurrency, selectedPeriod, search, summaries, vault.key])
 
   useEffect(() => {
     if (!vault.key || !summaries || isCustom) return
@@ -1970,11 +2014,11 @@ export default function Dashboard() {
           if (cancelled) return
           const summary = mergedSummaries?.[cfg.key] ?? availableSummaries[cfg.key]
           if (!summary) continue
-          const cacheKey = financialSummaryCacheKey(cfg.key, summary, selectedAccount, selectedCurrency, search, isVatPayer)
+          const cacheKey = financialSummaryCacheKey(cfg.key, summary, selectedAccount, selectedCurrency, search, isVatPayer, isHistorical)
           if (financialSummariesRef.current[cfg.key]?.cacheKey === cacheKey) continue
           const rows = await dashboardApi.products(cfg.key, selectedAccount, search || undefined, selectedCurrency)
           if (cancelled) return
-          const decrypted = await buildFinancialSummary(summary, rows, activeKey, isVatPayer, undefined, () => cancelled)
+          const decrypted = await buildFinancialSummary(summary, rows, activeKey, isVatPayer, isHistorical, search, undefined, () => cancelled)
           if (cancelled) return
           financialSummariesRef.current = { ...financialSummariesRef.current, [cfg.key]: { cacheKey, value: decrypted } }
           publishFinancialSummaries()
@@ -1987,7 +2031,7 @@ export default function Dashboard() {
       cancelled = true
       window.clearTimeout(timeout)
     }
-  }, [isCustom, isVatPayer, mergedSummaries, selectedAccount, selectedCurrency, selectedPeriod, search, summaries, vault.key])
+  }, [isCustom, isHistorical, isVatPayer, mergedSummaries, selectedAccount, selectedCurrency, selectedPeriod, search, summaries, vault.key])
 
   useEffect(() => {
     let cancelled = false
@@ -2000,7 +2044,7 @@ export default function Dashboard() {
         'custom', selectedAccount, search || undefined, selectedCurrency, customFrom, customTo,
       )
       if (cancelled) return
-      const summary = await buildFinancialSummary(customSummary, rows, vault.key, isVatPayer, (done, total) => {
+      const summary = await buildFinancialSummary(customSummary, rows, vault.key, isVatPayer, isHistorical, search, (done, total) => {
         if (!cancelled) setSummaryProgress({ label: 'Odszyfrowuję zakres niestandardowy', done, total })
       }, () => cancelled)
       if (!cancelled) {
@@ -2013,7 +2057,7 @@ export default function Dashboard() {
       setSummaryProgress(null)
     })
     return () => { cancelled = true }
-  }, [customFrom, customSummary, customTo, isCustom, isVatPayer, search, selectedAccount, selectedCurrency, vault.key])
+  }, [customFrom, customSummary, customTo, isCustom, isHistorical, isVatPayer, search, selectedAccount, selectedCurrency, vault.key])
 
   useEffect(() => {
     let cancelled = false
@@ -2026,13 +2070,13 @@ export default function Dashboard() {
       for (const range of dailyChartRanges) {
         const summary = dailyChartSummaries[range.key]
         if (!summary) continue
-        const cacheKey = financialSummaryCacheKey(range.key, summary, selectedAccount, selectedCurrency, search, isVatPayer)
+        const cacheKey = financialSummaryCacheKey(range.key, summary, selectedAccount, selectedCurrency, search, isVatPayer, isHistorical)
         if (financialDailyChartSummariesRef.current[range.key]?.cacheKey === cacheKey) continue
         const rows = await dashboardApi.products(
           'custom', selectedAccount, search || undefined, selectedCurrency, range.date, range.date,
         )
         if (cancelled) return
-        const decrypted = await buildFinancialSummary(summary, rows, activeKey, isVatPayer, undefined, () => cancelled)
+        const decrypted = await buildFinancialSummary(summary, rows, activeKey, isVatPayer, isHistorical, search, undefined, () => cancelled)
         if (cancelled) return
         financialDailyChartSummariesRef.current = {
           ...financialDailyChartSummariesRef.current,
@@ -2046,7 +2090,7 @@ export default function Dashboard() {
       if (!cancelled && !vault.key) setFinancialDailyChartSummaries({})
     })
     return () => { cancelled = true }
-  }, [dailyChartRangeKey, dailyChartRanges, dailyChartSummaries, isVatPayer, search, selectedAccount, selectedCurrency, vault.key])
+  }, [dailyChartRangeKey, dailyChartRanges, dailyChartSummaries, isHistorical, isVatPayer, search, selectedAccount, selectedCurrency, vault.key])
 
   const latestActiveSummary = isCustom ? customSummary : mergedSummaries?.[selectedPeriod] ?? activeSummary
   const financialActiveSummary = isCustom
@@ -2244,13 +2288,13 @@ export default function Dashboard() {
       </div>
 
       {/* Expanded P&L detail */}
-      {financialActiveSummary && <DetailPanel data={financialActiveSummary} color={activeCfg.color} isVatPayer={isVatPayer} />}
+      {financialActiveSummary && <DetailPanel data={financialActiveSummary} color={activeCfg.color} isVatPayer={isVatPayer} currency={selectedCurrency} />}
 
       {/* Products table */}
       <div>
         <div className="mb-2 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
           <h3 className="text-slate-950 font-semibold">
-            Produkty —{' '}
+            Produkty –{' '}
             {isCustom && customSummary ? customSummary.period_label : activeCfg.label}
           </h3>
           <div className="flex flex-wrap items-center gap-2">
@@ -2350,7 +2394,7 @@ export default function Dashboard() {
                     </div>
                   </td>
                   <td className="text-right text-slate-700">{p.units_sold}</td>
-                  <td className="text-right text-slate-500">{p.returns_units || '—'}</td>
+                  <td className="text-right text-slate-500">{p.returns_units || '–'}</td>
                   <td
                     className="text-right text-slate-700 whitespace-nowrap"
                     title={vatMoney(p.revenue_gross, { isVatPayer }).title}
@@ -2370,7 +2414,7 @@ export default function Dashboard() {
                     {vatMoney(p.ads_cost, { isVatPayer, sign: 'minus' }).text}
                   </td>
                   <td className="text-right text-finance-amber whitespace-nowrap">
-                    {Number(p.cogs) > 0 ? `-${f(p.cogs)} zł` : '—'}
+                    {Number(p.cogs) > 0 ? `-${f(p.cogs)} zł` : '–'}
                   </td>
                   <td className="text-right whitespace-nowrap font-semibold">
                     <span className={Number(p.profit_net) >= 0 ? 'text-finance-green' : 'text-finance-red'}>
@@ -2378,7 +2422,7 @@ export default function Dashboard() {
                     </span>
                   </td>
                   <td className="text-right text-slate-500 whitespace-nowrap">
-                    {p.profit_per_unit ? `${f(p.profit_per_unit)} zł` : '—'}
+                    {p.profit_per_unit ? `${f(p.profit_per_unit)} zł` : '–'}
                   </td>
                   <td className="text-right">
                     <span className={`font-semibold ${marginColor(p.margin_pct)}`}>{pct(p.margin_pct)}</span>

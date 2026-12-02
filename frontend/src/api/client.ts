@@ -449,6 +449,8 @@ export const adminApi = {
 }
 
 export interface PnLSummary {
+  unallocated_profit_impact?: string
+  before_history_units?: number
   missing_cost_rows?: number; cost_coverage_pct?: string | null
   period_label: string; date_from: string; date_to: string
   revenue_gross: string; revenue_net: string; sales_gross_value: string; sales_net_value: string
@@ -478,6 +480,8 @@ export interface PnLSummary {
   protect_cost: string                // INS
   local_cost: string                  // ALC/ALS/ALK/ALI/ALL/ALP
   subscription_cost: string           // SB*/SH*/ST*/ILF/ABO
+  other_cost?: string
+  unknown_billing_types?: string[]
   refund_commission: string           // REF – positive
   fulfillment_base_cost: string       // OFA
   fulfillment_storage_cost: string    // OF1/OFB/OFC/OFD/OFQ/OFR/OFS/OFU/OFZ
@@ -514,7 +518,13 @@ export interface SummaryComparison {
   comparison_revenue_net: string
 }
 
+export interface CostSegment {
+  history_id: number; valid_from: string; valid_to: string | null
+  source: 'history' | 'before_history'; share: string; units: string; encrypted_cost: EncryptedValue
+}
+
 export interface DashboardProductRow {
+  cost_segments?: CostSegment[] | null
   sku_id: number; sku_key: string; name: string; sell_price: string; encrypted_cost: EncryptedValue | null; ean: string | null
   cost_multiplier?: string
   vat_rate: string
@@ -524,6 +534,7 @@ export interface DashboardProductRow {
   foreign_shipping_cost: string
   featuring_cost: string; coins_cost: string; campaign_commission_cost: string; campaign_bonus: string; price_adjust_cost: string
   protect_cost: string; local_cost: string; subscription_cost: string
+  other_cost?: string
   refund_commission: string; commission_refunds_amount: string; fulfillment: string
   total_allegro: string; total_allegro_net: string; cogs: string | null
   profit_net: string | null; profit_per_unit: string | null
@@ -531,6 +542,7 @@ export interface DashboardProductRow {
 }
 
 export interface ProductDetail {
+  cost_segments?: CostSegment[] | null
   sku_id: number; sku_key: string; name: string; sell_price: string; encrypted_cost: EncryptedValue | null; cost_multiplier?: string; ean: string | null; vat_rate: string
   period_label: string; date_from: string; date_to: string
   // Revenue
@@ -553,6 +565,7 @@ export interface ProductDetail {
   protect_cost: string                // INS (proportional)
   local_cost: string                  // ALC/ALS/ALK/ALI/ALL/ALP (proportional)
   subscription_cost: string           // SB*/SH*/ST*/ILF/ABO (proportional)
+  other_cost?: string
   refund_commission: string           // REF – positive
   fulfillment_base_cost: string       // OFA (proportional)
   fulfillment_storage_cost: string    // OF1/OFB/OFC/OFD/OFQ/OFR/OFS/OFU/OFZ (proportional)
@@ -792,6 +805,8 @@ export const stockApi = {
 
 // ── Orders (per-order P&L diagnostic) ─────────────────────────────────────────
 export interface OrderLineItem {
+  cost_source_sku_id?: number | null; cost_multiplier?: string
+  historical_encrypted_cost?: EncryptedValue | null; historical_cost_source?: 'history' | 'before_history' | null
   line_item_id: string; sku: string | null; sku_id: number | null; sku_name: string
   offer_id: string | null; quantity: number
   vat_rate: string

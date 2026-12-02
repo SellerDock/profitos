@@ -13,7 +13,7 @@ def sync_account(account_id: int, days: int = 90, scope: TenantScope = Depends(g
     account = scope.db.get(Account, account_id)
     scope.assert_owns(account)
     if not account.access_token:
-        raise HTTPException(status_code=400, detail="Account not connected to Allegro — run OAuth first")
+        raise HTTPException(status_code=400, detail="Account not connected to Allegro – run OAuth first")
 
     service = ImportService(scope.db)
     result = service.sync_account(account_id, days=days)

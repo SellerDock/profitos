@@ -8,7 +8,7 @@ import { formatNumber } from '../utils/money'
 const f1 = (v: number) => formatNumber(v, 1)
 
 function fDate(iso: string | null): string {
-  if (!iso) return '—'
+  if (!iso) return '–'
   const d = new Date(iso)
   return d.toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: '2-digit' })
     + ' ' + d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })
@@ -91,7 +91,7 @@ function formatDaysLeft(days: number): string {
 }
 
 function DaysLeftBadge({ days, critical, warning }: { days: number | null; critical: number; warning: number }) {
-  if (days === null) return <span className="text-slate-500 text-sm">—</span>
+  if (days === null) return <span className="text-slate-500 text-sm">–</span>
   const label = formatDaysLeft(days)
   const title = `${days.toLocaleString('pl-PL')} dni do wyczerpania`
   if (days < critical)
@@ -312,7 +312,7 @@ function StockCard({ row, crit, warn, onUpdate }: {
         <div>
           <p className="text-[11px] text-slate-500">Śr. sprzedaż/dzień</p>
           <p className="text-sm font-medium text-slate-300 tabular-nums">
-            {row.avg_daily > 0 ? f1(row.avg_daily) : <span className="text-slate-600">—</span>}
+            {row.avg_daily > 0 ? f1(row.avg_daily) : <span className="text-slate-600">–</span>}
           </p>
         </div>
         <div>
@@ -586,7 +586,7 @@ export default function Stock() {
                     />
                   </td>
                   <td className="px-3 py-2.5 text-right tabular-nums text-slate-300">
-                    {row.avg_daily > 0 ? f1(row.avg_daily) : <span className="text-slate-600">—</span>}
+                    {row.avg_daily > 0 ? f1(row.avg_daily) : <span className="text-slate-600">–</span>}
                   </td>
                   <td className="px-3 py-2.5 text-right tabular-nums text-slate-300">
                     {row.sold_15d > 0 ? row.sold_15d : <span className="text-slate-600">0</span>}

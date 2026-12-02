@@ -4,6 +4,7 @@ import { ChevronRight, Package, User, CheckCircle2, AlertCircle, Lock } from 'lu
 import { ordersApi, type RecentOrder, type OrderLineItem } from '../api/client'
 import { useBillingLabels } from '../utils/billingLabels'
 import { useFinancialVault } from '../context/FinancialVaultContext'
+import { useCostBasis } from '../context/CostBasisContext'
 import { useFinancialDisplayMode } from '../context/FinancialDisplayModeContext'
 import { decryptCost } from '../crypto/financialVault'
 import { yieldToBrowser } from '../utils/browserYield'
@@ -15,13 +16,13 @@ import {
 } from '../utils/money'
 
 // ── Formatters ────────────────────────────────────────────────────────────────
-// Shared implementations live in utils/money — the wrappers below keep the
-// Orders-specific zero rendering ('0,00 zł' instead of Dashboard's '—').
+// Shared implementations live in utils/money – the wrappers below keep the
+// Orders-specific zero rendering ('0,00 zł' instead of Dashboard's '–').
 const pln = (v: string | null | undefined) => plnFmt(v, 'zero')
 const vatMoney = (gross: MoneyInput, opts?: VatMoneyOpts) => vatMoneyFmt(gross, { zero: 'zero', ...opts })
 
 function fDate(iso: string | null) {
-  if (!iso) return '—'
+  if (!iso) return '–'
   const d = new Date(iso)
   return d.toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: '2-digit' })
     + ' ' + d.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })
@@ -66,7 +67,7 @@ function OrderDetail({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bo
                     <td className="px-3 py-2">
                       <div className="text-slate-200 leading-tight">{it.sku_name}</div>
                       <div className="text-slate-500 text-[11px]">
-                        {it.sku || '—'} {it.offer_id && <span className="ml-1 text-slate-600">· oferta {it.offer_id}</span>}
+                        {it.sku || '–'} {it.offer_id && <span className="ml-1 text-slate-600">· oferta {it.offer_id}</span>}
                       </div>
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums text-slate-300">{it.quantity}</td>
@@ -77,9 +78,9 @@ function OrderDetail({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bo
                       {vatMoney(it.revenue, { net: grossToNetByRate(it.revenue, it.vat_rate), isVatPayer }).text}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums text-slate-400">
-                      {(it as any).cost_per_unit ? pln((it as any).cost_per_unit) : <span className="inline-flex items-center justify-end gap-1 text-slate-500"><Lock size={10} />—</span>}
+                      {(it as any).cost_per_unit ? pln((it as any).cost_per_unit) : <span className="inline-flex items-center justify-end gap-1 text-slate-500"><Lock size={10} />–</span>}
                     </td>
-                    <td className="px-3 py-2 text-right tabular-nums text-amber-300/90">{it.cogs ? `−${pln(it.cogs).replace(/^-/, '')}` : '—'}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-amber-300/90">{it.cogs ? `−${pln(it.cogs).replace(/^-/, '')}` : '–'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -150,6 +151,7 @@ function OrderDetail({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bo
                 <span className="text-slate-200 font-semibold">{profitLabel(isVatPayer)}</span>
                 <span className={`font-bold tabular-nums ${profitClass(order.profit_net)}`}>{order.profit_net == null ? 'brak kosztu' : pln(order.profit_net)}</span>
               </div>
+              <p className="text-xs text-slate-400">Wynik wstępny – bez reklam, kosztów wspólnych konta i zwrotów. Pełny wynik na dashboardzie.</p>
               {(order.margin_pct !== null || order.profit_net === null) && (
                 <div className="flex items-center justify-between px-3 py-1.5 text-slate-500">
                   <span>Marża</span>
@@ -187,7 +189,7 @@ function OrderLineItemCard({ item, isVatPayer }: { item: OrderLineItem; isVatPay
     <div className="rounded-lg border border-slate-800 bg-slate-900/40 p-3">
       <div className="text-slate-200 text-xs leading-tight">{item.sku_name}</div>
       <div className="text-slate-500 text-[11px] mb-2">
-        {item.sku || '—'} {item.offer_id && <span className="ml-1 text-slate-600">· oferta {item.offer_id}</span>}
+        {item.sku || '–'} {item.offer_id && <span className="ml-1 text-slate-600">· oferta {item.offer_id}</span>}
       </div>
       <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-[11px]">
         <div>
@@ -209,12 +211,12 @@ function OrderLineItemCard({ item, isVatPayer }: { item: OrderLineItem; isVatPay
         <div>
           <p className="text-slate-500">Koszt zak./szt</p>
           <p className="text-slate-400 tabular-nums">
-            {(item as any).cost_per_unit ? pln((item as any).cost_per_unit) : <span className="inline-flex items-center gap-1 text-slate-500"><Lock size={10} />—</span>}
+            {(item as any).cost_per_unit ? pln((item as any).cost_per_unit) : <span className="inline-flex items-center gap-1 text-slate-500"><Lock size={10} />–</span>}
           </p>
         </div>
         <div>
           <p className="text-slate-500">COGS</p>
-          <p className="text-amber-300/90 tabular-nums">{item.cogs ? `−${pln(item.cogs).replace(/^-/, '')}` : '—'}</p>
+          <p className="text-amber-300/90 tabular-nums">{item.cogs ? `−${pln(item.cogs).replace(/^-/, '')}` : '–'}</p>
         </div>
       </div>
     </div>
@@ -230,7 +232,7 @@ function OrderCard({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bool
         <div className="text-[11px] text-slate-500">{fDate(order.bought_at)}</div>
         <div className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-400">
           <User size={10} className="text-slate-500 shrink-0" />
-          <span className="truncate">{order.buyer_login || '—'}</span>
+          <span className="truncate">{order.buyer_login || '–'}</span>
           <span className="text-slate-600">·</span>
           <span className="truncate">{order.account_name || `#${order.account_id}`}</span>
         </div>
@@ -244,10 +246,12 @@ function OrderCard({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bool
         <div className="text-right">
           <p className="text-[11px] text-slate-500">Marża</p>
           <p className={`text-sm font-semibold tabular-nums ${profitClass(order.profit_net)}`}>
-            {order.profit_net === null ? 'brak kosztu' : order.margin_pct !== null ? `${f(order.margin_pct, 1)}%` : '—'}
+            {order.profit_net === null ? 'brak kosztu' : order.margin_pct !== null ? `${f(order.margin_pct, 1)}%` : '–'}
           </p>
         </div>
       </div>
+
+      <p className="text-xs text-slate-400 mt-1">Wynik wstępny – bez reklam, kosztów wspólnych konta i zwrotów. Pełny wynik na dashboardzie.</p>
 
       <div className="mt-3 grid grid-cols-2 gap-3">
         <div>
@@ -258,7 +262,7 @@ function OrderCard({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bool
         </div>
         <div>
           <p className="text-[11px] text-slate-500">COGS</p>
-          <p className="text-sm font-medium text-amber-300/90 tabular-nums">{Number(order.cogs) > 0 ? `−${pln(order.cogs)}` : '—'}</p>
+          <p className="text-sm font-medium text-amber-300/90 tabular-nums">{Number(order.cogs) > 0 ? `−${pln(order.cogs)}` : '–'}</p>
         </div>
       </div>
 
@@ -308,6 +312,7 @@ function OrderCard({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bool
 export default function Orders() {
   const vault = useFinancialVault()
   const financialDisplay = useFinancialDisplayMode()
+  const { isHistorical } = useCostBasis()
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [limit, setLimit] = useState(100)
   const [smartOnly, setSmartOnly] = useState(false)
@@ -336,12 +341,13 @@ export default function Orders() {
         for (let itemIndex = 0; itemIndex < order.items.length; itemIndex += 1) {
           if (cancelled) return
           const item = order.items[itemIndex]
-          const unitCost = item.sku_id == null
-            ? null
-            : await decryptCost(vault.key!, item.encrypted_cost)
-          const unitCostForMode = unitCost == null ? null : visibleUnitCost(unitCost, item.vat_rate, isVatPayer)
+          const hasCostSource = item.encrypted_cost != null || item.historical_encrypted_cost != null
+          const unitCost = hasCostSource
+            ? await decryptCost(vault.key!, isHistorical ? item.historical_encrypted_cost ?? item.encrypted_cost : item.encrypted_cost)
+            : null
+          const unitCostForMode = unitCost == null ? null : visibleUnitCost(unitCost * Number(item.cost_multiplier ?? 1), item.vat_rate, isVatPayer)
           const itemCogs = unitCostForMode == null ? null : unitCostForMode * item.quantity
-          itemCosts.push({ cogs: itemCogs, isUnmapped: item.sku_id == null })
+          itemCosts.push({ cogs: itemCogs, isUnmapped: !hasCostSource })
           items.push({
             ...item,
             cost_per_unit: unitCostForMode == null ? undefined : String(unitCostForMode),
@@ -374,7 +380,7 @@ export default function Orders() {
     }
     run().catch(() => setDisplayOrders(orders))
     return () => { cancelled = true }
-  }, [isVatPayer, orders, vault.key])
+  }, [isHistorical, isVatPayer, orders, vault.key])
 
   function toggle(id: string) {
     setExpanded(prev => {
@@ -447,6 +453,7 @@ export default function Orders() {
             <p className={`text-xl font-bold tabular-nums mt-1 ${profitClass(String(totals.profit_net))}`}>
               {pln(String(totals.profit_net))}
             </p>
+            <p className="text-xs text-slate-400 mt-1">Wynik wstępny – bez reklam, kosztów wspólnych konta i zwrotów. Pełny wynik na dashboardzie.</p>
             {totals.missing_orders > 0 && <p className="text-xs text-slate-400 mt-1">Nie obejmuje zamówień bez kosztu zakupu: {totals.missing_orders}</p>}
           </div>
         </div>
@@ -508,7 +515,7 @@ export default function Orders() {
                     <td className="px-3 py-2.5 text-slate-300">
                       <div className="flex items-center gap-1.5 text-xs">
                         <User size={10} className="text-slate-500" />
-                        {o.buyer_login || '—'}
+                        {o.buyer_login || '–'}
                       </div>
                       {o.status && <div className="text-[10px] text-slate-500 mt-0.5">{o.status}</div>}
                     </td>
@@ -517,7 +524,7 @@ export default function Orders() {
                     <td className="px-3 py-2.5 text-right tabular-nums text-white font-medium" title={vatMoney(o.revenue, { isVatPayer }).title}>
                       {vatMoney(o.revenue, { net: (o as any).revenue_net, isVatPayer }).text}
                     </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums text-amber-300/90">{Number(o.cogs) > 0 ? `−${pln(o.cogs)}` : '—'}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-amber-300/90">{Number(o.cogs) > 0 ? `−${pln(o.cogs)}` : '–'}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-red-400/90" title={vatMoney(o.costs_total, { isVatPayer }).title}>
                       {vatMoney(o.costs_total, { net: (o as any).costs_total_net, isVatPayer, sign: 'minus' }).text}
                     </td>
@@ -526,7 +533,7 @@ export default function Orders() {
                     </td>
                     <td className={`px-3 py-2.5 text-right tabular-nums font-semibold ${profitClass(o.profit_net)}`}>{o.profit_net == null ? 'brak kosztu' : pln(o.profit_net)}</td>
                     <td className={`px-3 py-2.5 text-right tabular-nums ${profitClass(o.profit_net)}`}>
-                      {o.profit_net === null ? 'brak kosztu' : o.margin_pct !== null ? `${f(o.margin_pct, 1)}%` : '—'}
+                      {o.profit_net === null ? 'brak kosztu' : o.margin_pct !== null ? `${f(o.margin_pct, 1)}%` : '–'}
                     </td>
                   </tr>
                   {isOpen && (
@@ -562,7 +569,7 @@ export default function Orders() {
 
       <p className="text-xs text-slate-500">
         Koszty Allegro są dopasowane do zamówień poprzez <code className="text-slate-400">order_id</code> (dokładne)
-        lub — dla danych historycznych — heurystycznie poprzez ofertę i datę (±30 dni, greedy closest-match).
+        lub – dla danych historycznych – heurystycznie poprzez ofertę i datę (±30 dni, greedy closest-match).
       </p>
     </div>
   )

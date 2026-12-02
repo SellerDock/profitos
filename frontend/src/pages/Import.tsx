@@ -4,7 +4,7 @@ import { RefreshCw, CheckCircle2, AlertCircle, Clock, ShoppingCart, Receipt, Pac
 import { importApi, type SyncResult } from '../api/client'
 
 function formatDate(iso: string | null): string {
-  if (!iso) return '—'
+  if (!iso) return '–'
   const utcIso = /(?:Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}Z`
   const d = new Date(utcIso)
   const local = d.toLocaleString('pl-PL', {
@@ -22,7 +22,7 @@ function formatDate(iso: string | null): string {
   } else {
     elapsed = `${Math.floor(diffMin / 1440)} dni temu`
   }
-  return `${local} (Europe/Warsaw) — ${elapsed}`
+  return `${local} (Europe/Warsaw) – ${elapsed}`
 }
 
 function StatPill({ icon: Icon, label, value }: { icon: React.ElementType; label: string; value: number }) {
@@ -140,7 +140,7 @@ export default function Import() {
                   <div className="bg-slate-900 rounded-lg p-3">
                     <p className="text-xs text-slate-500 flex items-center gap-1.5">
                       <Clock size={11} />
-                      Brak danych — uruchom pierwszą synchronizację
+                      Brak danych – uruchom pierwszą synchronizację
                     </p>
                   </div>
                 )}

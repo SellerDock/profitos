@@ -93,9 +93,9 @@ export default function AdminWaitlist() {
             {data?.items.map(entry => (
               <tr key={entry.id}>
                 <td className="px-3 py-2 font-medium text-white">{entry.email}</td>
-                <td className="px-3 py-2">{entry.company || '—'}</td>
-                <td className="px-3 py-2">{entry.monthly_orders || '—'}</td>
-                <td className="px-3 py-2">{entry.created_at?.slice(0, 10) || '—'}</td>
+                <td className="px-3 py-2">{entry.company || '–'}</td>
+                <td className="px-3 py-2">{entry.monthly_orders || '–'}</td>
+                <td className="px-3 py-2">{entry.created_at?.slice(0, 10) || '–'}</td>
                 <td className="px-3 py-2">
                   {entry.status === 'pending' ? (
                     <div className="flex gap-2">
