@@ -3,6 +3,15 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw, CheckCircle2, AlertCircle, Clock, ShoppingCart, Receipt, Package } from 'lucide-react'
 import { importApi, type SyncResult } from '../api/client'
 
+const healthLabels = { ok: 'OK', stale: 'Nieaktualne', error: 'Błąd', paused: 'Wstrzymane', never: 'Brak' } as const
+const healthClasses = {
+  ok: 'border-emerald-300 bg-emerald-50 text-emerald-800',
+  stale: 'border-amber-300 bg-amber-50 text-amber-900',
+  error: 'border-red-300 bg-red-50 text-red-800',
+  paused: 'border-amber-300 bg-amber-50 text-amber-900',
+  never: 'border-slate-300 bg-slate-50 text-slate-700',
+} as const
+
 function formatDate(iso: string | null): string {
   if (!iso) return '–'
   const utcIso = /(?:Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}Z`
@@ -95,13 +104,14 @@ export default function Import() {
 
             return (
               <li key={s.account_id} className="bg-slate-800 rounded-xl border border-slate-700 p-4">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                  <div className="flex min-w-0 flex-wrap items-center gap-3">
                     <span
                       className="w-3 h-3 rounded-full flex-shrink-0"
                       style={{ backgroundColor: s.color }}
                     />
-                    <p className="text-white font-medium text-sm">{s.account_name}</p>
+                    <p className="min-w-0 break-words text-white font-medium text-sm">{s.account_name}</p>
+                    <span className={`rounded border px-2 py-1 text-xs font-medium ${healthClasses[s.health]}`}>{healthLabels[s.health]}</span>
                   </div>
                   <button
                     onClick={() => syncMutation.mutate(s.account_id)}
@@ -157,11 +167,11 @@ export default function Import() {
         </ul>
       )}
 
-      <div className="mt-4 bg-yellow-950/30 rounded-xl border border-yellow-800/40 px-4 py-3">
-        <p className="text-xs text-yellow-500/90 flex items-start gap-2">
+      <div className="mt-4 bg-amber-50 rounded-xl border border-amber-300 px-4 py-3">
+        <p className="text-xs text-amber-900 flex items-start gap-2">
           <AlertCircle size={13} className="flex-shrink-0 mt-0.5" />
           <span>
-            <strong className="text-yellow-400">Zamówienia w walutach obcych (CZK / EUR / HUF)</strong>{' '}
+            <strong className="text-amber-950">Zamówienia w walutach obcych (CZK / EUR / HUF)</strong>{' '}
             są zapisywane do bazy danych, ale pomijane w obliczeniach wyników finansowych.
             Obsługa wielu walut zostanie dodana w przyszłej wersji.
           </span>

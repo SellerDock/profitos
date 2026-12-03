@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
@@ -30,7 +30,7 @@ def support_user(app_client, seeded_db):
     session = UserSession(
         id="support-report-session",
         user_id=user.id,
-        expires_at=datetime.utcnow() + timedelta(hours=1),
+        expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=1),
     )
     db.add(session)
     db.commit()

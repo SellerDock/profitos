@@ -117,7 +117,7 @@ def daily_trial_end_email_job() -> None:
                 terms_url=f"{settings.APP_BASE_URL.rstrip('/')}/terms",
             )
             if sent:
-                profile.trial_end_email_sent_at = datetime.utcnow()
+                profile.trial_end_email_sent_at = datetime.now(timezone.utc).replace(tzinfo=None)
                 db.commit()
 
 

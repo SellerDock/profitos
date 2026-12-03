@@ -1,5 +1,4 @@
 """CRUD API for SKU multiplier patterns + reapply endpoint."""
-import re
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -12,6 +11,7 @@ from app.schemas.strict import StrictMutationModel
 from app.models.sku import SkuAlias, SkuMultiplierPattern
 from app.models.raw_data import OfferCache
 from app.services.sku_mapping_service import apply_multiplier, load_patterns
+from app.services.safe_regex import MAX_INPUT_LENGTH, compile_safe_regex
 
 router = APIRouter(prefix="/sku-mapping", tags=["sku-mapping"])
 
@@ -45,10 +45,7 @@ class PatternCreate(StrictMutationModel):
     @field_validator("pattern_regex")
     @classmethod
     def regex_must_compile(cls, v: str) -> str:
-        try:
-            re.compile(v)
-        except re.error as exc:
-            raise ValueError(f"Invalid regex: {exc}") from exc
+        compile_safe_regex(v)
         return v
 
     @field_validator("multiplier")
@@ -70,10 +67,7 @@ class PatternUpdate(StrictMutationModel):
     @classmethod
     def regex_must_compile(cls, v: str | None) -> str | None:
         if v is not None:
-            try:
-                re.compile(v)
-            except re.error as exc:
-                raise ValueError(f"Invalid regex: {exc}") from exc
+            compile_safe_regex(v)
         return v
 
     @field_validator("multiplier")
@@ -87,6 +81,12 @@ class PatternUpdate(StrictMutationModel):
 class TestRequest(StrictMutationModel):
     pattern_regex: str
     sample_offer_names: list[str]
+
+    @field_validator("pattern_regex")
+    @classmethod
+    def regex_must_compile(cls, v: str) -> str:
+        compile_safe_regex(v)
+        return v
 
 
 class TestResultItem(BaseModel):
@@ -167,14 +167,11 @@ def delete_pattern(pattern_id: int, scope: TenantScope = Depends(get_scope)):
 
 @router.post("/test", response_model=list[TestResultItem])
 def test_pattern(data: TestRequest):
-    try:
-        compiled = re.compile(data.pattern_regex)
-    except re.error as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid regex: {exc}")
+    compiled = compile_safe_regex(data.pattern_regex)
 
     results: list[TestResultItem] = []
     for name in data.sample_offer_names:
-        m = compiled.match(name)
+        m = compiled.match(name[:MAX_INPUT_LENGTH])
         if m:
             try:
                 captured = m.group(1)

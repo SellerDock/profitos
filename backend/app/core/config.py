@@ -1,4 +1,5 @@
 import re
+from ipaddress import ip_network
 from typing import Literal
 
 from pydantic import field_validator
@@ -56,6 +57,18 @@ class Settings(BaseSettings):
     APP_BASE_URL: str
     API_BEARER_TOKEN: str | None = None
     VAULT_SERVER_DECRYPTION_ENABLED: bool = False
+    TRUSTED_PROXIES: str = "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+
+    @field_validator("TRUSTED_PROXIES")
+    @classmethod
+    def validate_trusted_proxies(cls, value: str) -> str:
+        for entry in value.split(","):
+            try:
+                ip_network(entry.strip(), strict=True)
+            except ValueError as exc:
+                raise ValueError(f"TRUSTED_PROXIES: invalid CIDR {entry.strip()!r}") from exc
+        return value
+
     BACKEND_CORS_ORIGINS: str = "http://localhost:3001,http://127.0.0.1:3001"
     crypto_version: str = "1.0.0"
     crypto_source_commit: str = "6086252a6f44e6a880fb28515df4ffe3c80fd97b"

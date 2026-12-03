@@ -638,6 +638,8 @@ class ImportService:
                     "order_id": r.get("order_id"),
                     "type": r["type"],
                     "amount": Decimal(str(r["amount"])),
+                    "tax_percentage": r.get("tax_percentage"),
+                    "tax_annotation": r.get("tax_annotation"),
                     "currency": r["currency"],
                     "occurred_at": _parse_dt(r["occurred_at"]),
                     "ads_service_date": date.fromisoformat(r["ads_service_date"]) if r.get("ads_service_date") else None,
@@ -651,6 +653,8 @@ class ImportService:
             index_elements=["entry_id"],
             set_={
                 "amount": stmt.excluded.amount,
+                "tax_percentage": stmt.excluded.tax_percentage,
+                "tax_annotation": stmt.excluded.tax_annotation,
                 "order_id": stmt.excluded.order_id,
                 "ads_service_date": func.coalesce(stmt.excluded.ads_service_date, BillingRaw.ads_service_date),
                 "shipping_is_smart": func.coalesce(stmt.excluded.shipping_is_smart, BillingRaw.shipping_is_smart),

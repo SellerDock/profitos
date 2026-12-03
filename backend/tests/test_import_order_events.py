@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import text
@@ -54,7 +54,7 @@ def test_order_events_update_existing_order_statuses(db_session):
         account_id=account.id,
         tenant_id=1,
         latest_order_event_id="event-sync-test-cursor",
-        latest_order_event_at=datetime.utcnow(),
+        latest_order_event_at=datetime.now(timezone.utc).replace(tzinfo=None),
     ))
     db_session.add_all([
         OrderRaw(
@@ -69,7 +69,7 @@ def test_order_events_update_existing_order_statuses(db_session):
             delivery_amount=Decimal("0.00"),
             currency="PLN",
             status="READY_FOR_PROCESSING",
-            bought_at=datetime.utcnow(),
+            bought_at=datetime.now(timezone.utc).replace(tzinfo=None),
         ),
         OrderRaw(
             tenant_id=1,
@@ -83,7 +83,7 @@ def test_order_events_update_existing_order_statuses(db_session):
             delivery_amount=Decimal("0.00"),
             currency="PLN",
             status="FILLED_IN",
-            bought_at=datetime.utcnow(),
+            bought_at=datetime.now(timezone.utc).replace(tzinfo=None),
         ),
     ])
     db_session.commit()

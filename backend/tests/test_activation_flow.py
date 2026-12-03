@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
 import pyotp
@@ -43,11 +43,11 @@ def admin_fixture(app_client, seeded_db):
         is_operator=True,
         is_active=True,
         totp_secret=pyotp.random_base32(),
-        totp_enrolled_at=datetime.utcnow(),
+        totp_enrolled_at=datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.add(operator)
     db.flush()
-    session = UserSession(id="activation-operator-session", user_id=operator.id, expires_at=datetime.utcnow() + timedelta(days=1))
+    session = UserSession(id="activation-operator-session", user_id=operator.id, expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1))
     db.add(session)
     db.commit()
     app_client.cookies.set("apos_session", session.id)
@@ -103,7 +103,7 @@ def test_admin_waitlist_requires_operator(app_client, seeded_db):
     )
     db.add(user)
     db.flush()
-    db.add(UserSession(id="activation-normal-session", user_id=user.id, expires_at=datetime.utcnow() + timedelta(days=1)))
+    db.add(UserSession(id="activation-normal-session", user_id=user.id, expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)))
     db.commit()
     app_client.cookies.set("apos_session", "activation-normal-session")
     response = app_client.get("/api/v1/admin/waitlist")
@@ -284,7 +284,7 @@ def test_expired_activation_token_returns_invalid_token(admin_fixture):
     entry = _create_waitlist(db, "activation-expired@example.com")
     raw_token = _token_from_url(_approve(admin_fixture["client"], entry.id).json()["activation_url"])
     activation = db.query(ActivationToken).filter_by(email=entry.email).one()
-    activation.expires_at = datetime.utcnow() - timedelta(seconds=1)
+    activation.expires_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=1)
     db.commit()
     response = admin_fixture["client"].get(f"/api/v1/auth/activate/{raw_token}")
     assert response.status_code == 400
@@ -307,7 +307,7 @@ def test_tenant_deactivate_revokes_sessions(admin_fixture):
     )
     db.add(user)
     db.flush()
-    db.add(UserSession(id="activation-user-session", user_id=user.id, expires_at=datetime.utcnow() + timedelta(days=1)))
+    db.add(UserSession(id="activation-user-session", user_id=user.id, expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)))
     db.commit()
     response = admin_fixture["client"].post(f"/api/v1/admin/tenants/{tenant_id}/deactivate", headers=_xrw())
     assert response.status_code == 200

@@ -179,7 +179,7 @@ describe('vatMoney', () => {
   })
   it('handles negative amounts (refunds)', () => {
     expect(vatMoney('-50').text).toBe('-50,00 zł')
-    expect(vatMoney('-50', { sign: 'minus' }).text).toBe('--50,00 zł')
+    expect(vatMoney('-50', { sign: 'minus' }).text).toBe('+50,00 zł')
     expect(vatMoney('-123', { isVatPayer: true }).value).toBeCloseTo(-100, 10)
     expect(vatMoney('-123', { isVatPayer: true }).title).toBe('Brutto: -123,00 zł')
   })
@@ -197,5 +197,18 @@ describe('signedVatMoney', () => {
   })
   it('respects the currency suffix', () => {
     expect(signedVatMoney('-50', { suffix: 'EUR' }).text).toBe('+50,00 EUR')
+  })
+})
+
+describe('vatMoney – znak wartości ujemnej', () => {
+  it('ujemny koszt (uznanie) pokazuje plus zamiast podwójnego minusa', () => {
+    expect(vatMoney('-1.75', { sign: 'minus' }).text.startsWith('+1,75')).toBe(true)
+  })
+  it('ujemny zysk pokazuje minus', () => {
+    expect(vatMoney('-4.01', { sign: 'plus' }).text.startsWith('-4,01')).toBe(true)
+  })
+  it('dodatnie wartości bez zmian', () => {
+    expect(vatMoney('6.5', { sign: 'minus' }).text.startsWith('-6,50')).toBe(true)
+    expect(vatMoney('6.5', { sign: 'plus' }).text.startsWith('+6,50')).toBe(true)
   })
 })

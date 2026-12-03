@@ -202,3 +202,62 @@ def test_reapply_updates_aliases(client, db_session):
         db_session.execute(text("DELETE FROM sku_aliases WHERE raw_name = '3 x Magnez_TEST'"))
         db_session.execute(text("DELETE FROM sku_masters WHERE sku_key = 'magnez-test-99'"))
         db_session.commit()
+
+
+@pytest.mark.parametrize("regex", [
+    r"(a+)+$", r"(a*)*", r"(a|aa)+", r"(.*)*", r"(\w+\s?)+",
+    r"(a)\1", r"(?=a)a", r"(?!a)b", r"(?<=a)b", r"(?<!a)b",
+])
+def test_unsafe_patterns_rejected(regex):
+    from app.services.safe_regex import compile_safe_regex
+
+    with pytest.raises(ValueError):
+        compile_safe_regex(regex)
+
+
+@pytest.mark.parametrize("regex", [
+    r"^(\d+)\s*x\s", r"(\d+)\s*szt", r"zestaw\s+(\d+)",
+    # The migration copies existing tenant patterns; it seeds no default patterns.
+    r"^\s*(\d+)\s*x\s+(.+?)\s*$",  # built-in fallback
+    r"^2 x (.*)$", r"^(\d+) x (.*)$",
+])
+def test_safe_patterns_accepted(regex):
+    from app.services.safe_regex import compile_safe_regex
+
+    assert compile_safe_regex(regex)
+
+
+def test_unsafe_database_pattern_is_skipped_and_warned_once(caplog):
+    from app.services.safe_regex import cached_safe_regex
+
+    cached_safe_regex.cache_clear()
+    patterns = [_make_pattern(r"(a+)+$", 2, 1), _make_pattern(r"^(a+)$", 3, 2)]
+    for _ in range(2):
+        assert apply_multiplier("aaaa", patterns) == ("aaaa", Decimal("3"))
+    assert sum("Pominięto" in record.message for record in caplog.records) == 1
+
+
+def test_long_input_is_truncated_quickly():
+    from time import monotonic
+
+    start = monotonic()
+    base, multiplier = apply_multiplier("a" * 10000, [_make_pattern(r"^(a+)$", 2, 1)])
+    assert monotonic() - start < 1
+    assert base == "a" * 300
+    assert multiplier == Decimal("2")
+
+
+@pytest.mark.parametrize("regex", ["a" * 201, r"(a+)+$", r"(a)\1", r"(?=a)a"])
+def test_unsafe_patterns_rejected_by_all_endpoints(client, regex):
+    create = client.post("/api/v1/sku-mapping/patterns", json={"pattern_regex": regex, "multiplier": 2})
+    update = client.patch("/api/v1/sku-mapping/patterns/1", json={"pattern_regex": regex})
+    preview = client.post("/api/v1/sku-mapping/test", json={"pattern_regex": regex, "sample_offer_names": ["a"]})
+    assert [create.status_code, update.status_code, preview.status_code] == [422, 422, 422]
+
+
+def test_preview_truncates_input(client):
+    response = client.post("/api/v1/sku-mapping/test", json={
+        "pattern_regex": r"^(a+)$", "sample_offer_names": ["a" * 10000],
+    })
+    assert response.status_code == 200
+    assert response.json()[0]["captured_group"] == "a" * 300

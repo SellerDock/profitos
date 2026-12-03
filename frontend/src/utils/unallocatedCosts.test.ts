@@ -25,3 +25,16 @@ describe('calculateUnallocatedCosts', () => {
     expect(calculateUnallocatedCosts(summary(), [], true, 'produkt').unallocatedProfitImpact).toBe(0)
   })
 })
+
+describe('wynik na dostawie', () => {
+  it('dodaje wynik konta do nieprzypisanych pozycji w trybie netto i brutto', () => {
+    const data = summary({ delivery_result: '3.49', delivery_result_net: '2.84' })
+    expect(calculateUnallocatedCosts(data, [row()], true, '').unallocatedProfitImpact).toBeCloseTo(2.84)
+    expect(calculateUnallocatedCosts(data, [row()], false, '').unallocatedProfitImpact).toBeCloseTo(3.49)
+    expect(calculateUnallocatedCosts(data, [row()], false, 'produkt').unallocatedProfitImpact).toBe(0)
+  })
+  it('uwzględnia stratę na dostawie', () => {
+    const data = summary({ delivery_result: '-4.01', delivery_result_net: '-3.26' })
+    expect(calculateUnallocatedCosts(data, [row()], false, '').unallocatedProfitImpact).toBeCloseTo(-4.01)
+  })
+})

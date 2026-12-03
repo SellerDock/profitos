@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
@@ -36,7 +36,7 @@ def stock_import_fixture(app_client, seeded_db):
         allegro_client_secret="secret",
         access_token="access",
         refresh_token="refresh",
-        token_expires_at=datetime.utcnow() + timedelta(hours=1),
+        token_expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=1),
     )
     db.add(account)
     sku = SkuMaster(
@@ -56,7 +56,7 @@ def stock_import_fixture(app_client, seeded_db):
     )
     db.add(user)
     db.flush()
-    session = UserSession(id="stock-import-session", user_id=user.id, expires_at=datetime.utcnow() + timedelta(days=1))
+    session = UserSession(id="stock-import-session", user_id=user.id, expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1))
     db.add(session)
     db.commit()
     app_client.cookies.set("apos_session", session.id)
@@ -145,7 +145,7 @@ def test_sync_offers_imports_stock_levels(monkeypatch, stock_import_fixture):
                       sku=sku.sku_key, name=sku.name, stock_available=5))
     db.add(OrderRaw(tenant_id=1, account_id=account.id, order_id="stock-import-order",
                     line_item_id="stock-import-order-line", offer_id="stock-import-offer-2", sku=sku.sku_key,
-                    quantity=3, status="READY_FOR_PROCESSING", bought_at=datetime.utcnow()))
+                    quantity=3, status="READY_FOR_PROCESSING", bought_at=datetime.now(timezone.utc).replace(tzinfo=None)))
     db.commit()
 
     client = stock_import_fixture["client"]

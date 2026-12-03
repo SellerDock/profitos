@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pyotp
 import pytest
@@ -154,7 +154,7 @@ def test_login_after_totp_enrollment_returns_session_cookie(app_client, operator
 @pytest.mark.contract
 def test_login_with_existing_totp_secret_requires_totp(app_client, operator_user, seeded_db):
     operator_user.totp_secret = "JBSWY3DPEHPK3PXP"
-    operator_user.totp_enrolled_at = datetime.utcnow()
+    operator_user.totp_enrolled_at = datetime.now(timezone.utc).replace(tzinfo=None)
     seeded_db["db"].commit()
 
     response = app_client.post(
@@ -199,7 +199,7 @@ def test_protected_endpoint_with_session_returns_200(app_client, operator_user, 
     seeded_db["db"].add(UserSession(
         id=token,
         user_id=operator_user.id,
-        expires_at=datetime.utcnow() + timedelta(days=1),
+        expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1),
     ))
     seeded_db["db"].commit()
     app_client.cookies.set("apos_session", token)
@@ -223,7 +223,7 @@ def test_logout_revokes_session(app_client, operator_user, seeded_db):
     seeded_db["db"].add(UserSession(
         id=token,
         user_id=operator_user.id,
-        expires_at=datetime.utcnow() + timedelta(days=1),
+        expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1),
     ))
     seeded_db["db"].commit()
     app_client.cookies.set("apos_session", token)
@@ -240,7 +240,7 @@ def test_session_after_expiry_returns_401(app_client, operator_user, seeded_db):
     seeded_db["db"].add(UserSession(
         id=token,
         user_id=operator_user.id,
-        expires_at=datetime.utcnow() - timedelta(minutes=1),
+        expires_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1),
     ))
     seeded_db["db"].commit()
     app_client.cookies.set("apos_session", token)
@@ -271,10 +271,60 @@ def test_csrf_post_without_xrw_header_returns_403(app_client, operator_user, see
     seeded_db["db"].add(UserSession(
         id=token,
         user_id=operator_user.id,
-        expires_at=datetime.utcnow() + timedelta(days=1),
+        expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1),
     ))
     seeded_db["db"].commit()
     app_client.cookies.set("apos_session", token)
 
     response = app_client.post("/api/v1/products/import-costs", json={"rows": []})
     assert response.status_code == 403
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize("existing", [True, False])
+def test_distributed_failed_logins_lock_account(app_client, operator_user, seeded_db, monkeypatch, existing):
+    email = operator_user.email if existing else "auth-missing@example.com"
+    current_ip = ["8.8.8.1"]
+    monkeypatch.setattr("app.api.auth.client_ip", lambda request: current_ip[0])
+    for i in range(20):
+        current_ip[0] = f"8.8.8.{i + 1}"
+        response = app_client.post("/api/v1/auth/login", json={"email": email, "password": "wrong-password"}, headers=_xrw())
+        assert response.status_code == 401
+    current_ip[0] = "8.8.8.99"
+    response = app_client.post("/api/v1/auth/login", json={"email": email, "password": "CorrectHorseBatteryStaple1!"}, headers=_xrw())
+    assert response.status_code == 429
+    assert response.json() == {"detail": "Too many login attempts"}
+    assert response.headers["retry-after"] == "900"
+    db = seeded_db["db"]
+    db.execute(text("UPDATE login_rate_limit_attempts SET created_at = :expired"), {"expired": datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=16)})
+    if existing:
+        db.execute(text("UPDATE users SET locked_until = :expired WHERE id = :id"), {"expired": datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1), "id": operator_user.id})
+    db.commit()
+    response = app_client.post("/api/v1/auth/login", json={"email": email, "password": "CorrectHorseBatteryStaple1!"}, headers=_xrw())
+    assert response.status_code == (200 if existing else 401)
+
+
+@pytest.mark.contract
+def test_failed_logins_across_accounts_lock_ip(app_client, operator_user, monkeypatch):
+    monkeypatch.setattr("app.api.auth.client_ip", lambda request: "8.8.8.8")
+    for i in range(50):
+        response = app_client.post("/api/v1/auth/login", json={"email": f"auth-missing-{i}@example.com", "password": "wrong-password"}, headers=_xrw())
+        assert response.status_code == 401
+    response = app_client.post("/api/v1/auth/login", json={"email": operator_user.email, "password": "CorrectHorseBatteryStaple1!"}, headers=_xrw())
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "900"
+
+
+@pytest.mark.contract
+def test_pair_limit_locks_existing_and_unknown_equally_across_ips(app_client, operator_user, monkeypatch):
+    current_ip = ["8.8.8.8"]
+    monkeypatch.setattr("app.api.auth.client_ip", lambda request: current_ip[0])
+    for email in (operator_user.email, "auth-missing@example.com"):
+        current_ip[0] = "8.8.8.8"
+        for _ in range(5):
+            response = app_client.post("/api/v1/auth/login", json={"email": email, "password": "wrong-password"}, headers=_xrw())
+            assert response.status_code == 401
+        current_ip[0] = "8.8.8.9"
+        response = app_client.post("/api/v1/auth/login", json={"email": email, "password": "wrong-password"}, headers=_xrw())
+        assert response.status_code == 429
+        assert response.json() == {"detail": "Too many login attempts"}

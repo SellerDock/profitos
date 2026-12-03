@@ -3,6 +3,8 @@ FROM node:22.11.0-bookworm-slim@sha256:f035ba7ffee18f67200e2eb8018e0f13c954ec163
 WORKDIR /app
 ARG VITE_API_BASE_URL=/api/v1
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+ARG VITE_OPERATOR_LOGIN_PATH=/operator-login
+ENV VITE_OPERATOR_LOGIN_PATH=$VITE_OPERATOR_LOGIN_PATH
 
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund

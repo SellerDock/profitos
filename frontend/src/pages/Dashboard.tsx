@@ -12,6 +12,7 @@ import { summarizeProductRows } from '../utils/costCompleteness'
 import { calculateUnallocatedCosts } from '../utils/unallocatedCosts'
 import { allegroCostForMode, allegroAdjustmentForMode } from '../utils/allegroCostMode'
 import { EmptyDashboard } from '../components/EmptyDashboard'
+import SyncHealthBanner from '../components/SyncHealthBanner'
 import {
   f, pct, neg, sumMoney, profitMoney, costMoney, grossToNet23, num,
   visibleUnitCost, netCostFromVisible, vatMoney, signedVatMoney,
@@ -191,6 +192,8 @@ function financialSummaryCacheKey(
     summary.revenue_net,
     summary.total_allegro,
     summary.total_allegro_net,
+    summary.delivery_result,
+    summary.delivery_result_net,
     summary.price_adjust_cost,
     summary.campaign_bonus,
     summary.refund_commission,
@@ -432,8 +435,8 @@ function DetailPanel({ data, color, isVatPayer, currency }: { data: PnLSummary; 
   )
   const allegroRebates = sumMoney(data.price_adjust_cost, data.campaign_bonus, data.refund_commission, data.commission_refunds_amount)
   const accountCosts = sumMoney(data.protect_cost, data.local_cost, data.subscription_cost, data.other_cost)
-  const buyerShippingCosts = sumMoney(data.foreign_shipping_cost, data.shipping_passthrough_cost)
   const neutralCancelledInfo = sumMoney(data.neutral_cancelled_value)
+  const deliveryResult = Number((isVatPayer ? data.delivery_result_net : data.delivery_result) ?? 0)
 
   return (
     <div className="apos-panel mt-4 p-5">
@@ -572,6 +575,18 @@ function DetailPanel({ data, color, isVatPayer, currency }: { data: PnLSummary; 
               ]}
             />
 
+            {/* Wynik na dostawie – część zysku konta, nieprzypisana do produktów */}
+            <AccordionRow
+              label="Wynik na dostawie"
+              title="Zapłata kupującego za dostawę (po zwrotach) minus opłaty Allegro za przesyłkę (bez Smart)"
+              value={vatMoney(Math.abs(Number(data.delivery_result ?? 0)), { net: Math.abs(Number(data.delivery_result_net ?? 0)), isVatPayer, sign: deliveryResult < 0 ? 'minus' : 'plus' }).text}
+              kind={deliveryResult < 0 ? 'neg' : 'pos'}
+              subs={[
+                { label: 'Zapłata kupującego za dostawę', value: vatMoney(data.delivery_buyer_paid, { net: data.delivery_buyer_paid_net, isVatPayer, sign: 'plus' }).text },
+                { label: 'Opłaty Allegro za przesyłkę', value: vatMoney(data.delivery_carrier_cost, { net: data.delivery_carrier_cost_net, isVatPayer, sign: 'minus' }).text },
+              ]}
+            />
+
             {!!data.unknown_billing_types?.length && <p className="text-xs text-slate-500">Nierozpoznane kody opłat: {data.unknown_billing_types.join(', ')} – sprawdź klasyfikację.</p>}
 
             {/* COGS – no subs */}
@@ -592,22 +607,6 @@ function DetailPanel({ data, color, isVatPayer, currency }: { data: PnLSummary; 
               />
               <p className="text-[10px] text-slate-400 pl-4 mt-0.5 italic">
                 Wartości kontrolne – nie wliczane do przychodu, kosztów ani zwrotów klasycznych.
-              </p>
-            </div>
-
-            {/* 10. Koszty ponoszone przez kupującego – visually distinct */}
-            <div className="mt-2 pt-2 border-t border-slate-200">
-              <AccordionRow
-                label="Koszty dostaw rozliczane przez Allegro"
-                value={neg(String(buyerShippingCosts))}
-                kind="info"
-                subs={[
-                  { label: 'Dostawy klienta rozliczane przez Allegro', value: neg(data.shipping_passthrough_cost), code: 'HB4/HLB/…' },
-                  { label: 'Dostawy zagraniczne rozliczane przez Allegro', value: neg(data.foreign_shipping_cost), code: 'HB1/HB8' },
-                ]}
-              />
-              <p className="text-[10px] text-slate-400 pl-4 mt-0.5 italic">
-                Wartości informacyjne – nie wliczane do zysku; nie obejmują kosztów dostaw rozliczanych poza Allegro.
               </p>
             </div>
 
@@ -2143,6 +2142,7 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-5">
+      <SyncHealthBanner />
       {/* Filters */}
       <div className="apos-panel flex flex-col gap-3 p-3 lg:flex-row lg:items-center lg:justify-between">
         <div>

@@ -8,7 +8,7 @@ test_profit_excludes_foreign_shipping — verifies HB1/HB8 amounts don't enter t
 """
 import os
 import pytest
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 from sqlalchemy import create_engine, text
@@ -469,7 +469,7 @@ def test_summary_uses_order_vat_when_sku_master_is_missing(db_session: Session):
     )
     db_session.add(account)
     db_session.flush()
-    bought_at = datetime.utcnow().replace(microsecond=0)
+    bought_at = datetime.now(timezone.utc).replace(tzinfo=None).replace(microsecond=0)
     db_session.add(OrderRaw(
         tenant_id=1,
         line_item_id="missing-sku-vat-line",
@@ -572,7 +572,7 @@ def test_unpaid_filled_in_order_billing_is_excluded_from_pnl(db_session: Session
     )
     db_session.add(account)
     db_session.flush()
-    bought_at = datetime.utcnow().replace(microsecond=0)
+    bought_at = datetime.now(timezone.utc).replace(tzinfo=None).replace(microsecond=0)
     db_session.add(OrderRaw(
         tenant_id=1,
         line_item_id="unpaid-order-line",
@@ -811,7 +811,7 @@ def test_imported_ads_maps_ended_offer_from_historical_orders(db_session: Sessio
             roas=Decimal("0.00"),
             units_sold_via_ad=0,
             sales_value=Decimal("0.00"),
-            imported_at=datetime.utcnow(),
+            imported_at=datetime.now(timezone.utc).replace(tzinfo=None),
             imported_filename="historical-offer-ads-import.xlsx",
         ),
     ])
@@ -1399,7 +1399,7 @@ def test_smart_shipping_api_flag_overrides_delivery_amount_heuristic(db_session:
     )
     db_session.add(account)
     db_session.flush()
-    bought_at = datetime.utcnow().replace(microsecond=0)
+    bought_at = datetime.now(timezone.utc).replace(tzinfo=None).replace(microsecond=0)
     db_session.add_all([
         OrderRaw(
             tenant_id=1,
@@ -1642,7 +1642,7 @@ def test_auto_import_from_orders_creates_missing_master_with_order_vat(db_sessio
         delivery_amount=Decimal("0.00"),
         currency="PLN",
         status="READY_FOR_PROCESSING",
-        bought_at=datetime.utcnow().replace(microsecond=0),
+        bought_at=datetime.now(timezone.utc).replace(tzinfo=None).replace(microsecond=0),
     ))
     db_session.commit()
 
@@ -1690,7 +1690,7 @@ def test_auto_import_from_orders_updates_existing_default_vat_from_order(db_sess
         delivery_amount=Decimal("0.00"),
         currency="PLN",
         status="READY_FOR_PROCESSING",
-        bought_at=datetime.utcnow().replace(microsecond=0),
+        bought_at=datetime.now(timezone.utc).replace(tzinfo=None).replace(microsecond=0),
     ))
     db_session.add(OrderRaw(
         tenant_id=1,
@@ -1706,7 +1706,7 @@ def test_auto_import_from_orders_updates_existing_default_vat_from_order(db_sess
         delivery_amount=Decimal("0.00"),
         currency="PLN",
         status="READY_FOR_PROCESSING",
-        bought_at=datetime.utcnow().replace(microsecond=0) + timedelta(minutes=5),
+        bought_at=datetime.now(timezone.utc).replace(tzinfo=None).replace(microsecond=0) + timedelta(minutes=5),
     ))
     db_session.commit()
 
@@ -1798,7 +1798,7 @@ def test_products_match_order_sku_after_trimming_whitespace(db_session: Session)
         vat_rate=Decimal("8.00"),
     )
     db_session.add(master)
-    bought_at = datetime.utcnow().replace(microsecond=0)
+    bought_at = datetime.now(timezone.utc).replace(tzinfo=None).replace(microsecond=0)
     db_session.add(OrderRaw(
         tenant_id=1,
         line_item_id="missing-sku-vat-line",
@@ -1846,7 +1846,7 @@ def test_products_include_order_sku_without_master(db_session: Session):
     )
     db_session.add(account)
     db_session.flush()
-    bought_at = datetime.utcnow().replace(microsecond=0)
+    bought_at = datetime.now(timezone.utc).replace(tzinfo=None).replace(microsecond=0)
     db_session.add(OrderRaw(
         tenant_id=1,
         line_item_id="missing-master-line",
@@ -2283,7 +2283,7 @@ def test_products_inherit_encrypted_base_cost_for_numeric_bundle_sku(db_session:
         key_version=vault.key_version,
         aad_context=f"profitos:sku-cost:{base.id}:current:v{vault.key_version}",
     ))
-    bought_at = datetime.utcnow().replace(microsecond=0)
+    bought_at = datetime.now(timezone.utc).replace(tzinfo=None).replace(microsecond=0)
     db_session.add(OrderRaw(
         tenant_id=1,
         line_item_id="bundle-cost-line",
@@ -2411,7 +2411,7 @@ def test_products_inherit_encrypted_cost_from_offer_alias_master(db_session: Ses
             multiplier=Decimal("2.0000"),
         ),
     ])
-    bought_at = datetime.utcnow().replace(microsecond=0)
+    bought_at = datetime.now(timezone.utc).replace(tzinfo=None).replace(microsecond=0)
     db_session.add_all([
         OrderRaw(
             tenant_id=1,

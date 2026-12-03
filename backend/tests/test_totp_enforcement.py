@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pyotp
 import pytest
@@ -38,7 +38,7 @@ def totp_users(db_session):
             is_operator=is_operator,
             is_active=True,
             totp_secret=secret,
-            totp_enrolled_at=datetime.utcnow() if secret else None,
+            totp_enrolled_at=datetime.now(timezone.utc).replace(tzinfo=None) if secret else None,
         )
         db_session.add(user)
         db_session.flush()
@@ -182,7 +182,7 @@ def test_user_can_enable_and_disable_optional_totp_in_settings(app_client, totp_
     db_session.add(UserSession(
         id="totp-user-settings-session",
         user_id=user.id,
-        expires_at=datetime.utcnow() + timedelta(days=1),
+        expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1),
     ))
     db_session.commit()
     app_client.cookies.set("apos_session", "totp-user-settings-session")
@@ -214,7 +214,7 @@ def test_operator_cannot_disable_totp(app_client, totp_users, db_session):
     db_session.add(UserSession(
         id="totp-operator-settings-session",
         user_id=user.id,
-        expires_at=datetime.utcnow() + timedelta(days=1),
+        expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1),
     ))
     db_session.commit()
     app_client.cookies.set("apos_session", "totp-operator-settings-session")

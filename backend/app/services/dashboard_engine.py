@@ -44,6 +44,8 @@ from sqlalchemy import text
 from app.core.tenant import TenantScope
 from app.services.cost_history import build_cost_segments
 
+DEFAULT_BILLING_VAT = Decimal("23")
+
 WARSAW = ZoneInfo("Europe/Warsaw")
 
 SUPPORTED_PERIOD_KEYS = (
@@ -365,12 +367,19 @@ class PnLSummary:
     date_from: str
     date_to: str
 
+    billing_vat_default_share: str = "0.00"
     revenue_gross: str = "0.00"
     revenue_net: str = "0.00"
     sales_gross_value: str = "0.00"
     sales_net_value: str = "0.00"
     buyer_shipping_revenue: str = "0.00"
     buyer_shipping_revenue_net: str = "0.00"
+    delivery_buyer_paid: str = "0.00"
+    delivery_buyer_paid_net: str = "0.00"
+    delivery_carrier_cost: str = "0.00"
+    delivery_carrier_cost_net: str = "0.00"
+    delivery_result: str = "0.00"
+    delivery_result_net: str = "0.00"
     units_sold: int = 0
     orders_count: int = 0
 
@@ -576,6 +585,7 @@ class ProductDetail:
     kcap_ratio: str | None
     other_cost: str = "0.00"
     cost_segments: list[dict] | None = None
+    billing_vat_default_share: str = "0.00"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -826,28 +836,42 @@ class DashboardEngine:
                 )
                 SELECT
                     COALESCE(LEAST(SUM(amount) FILTER (WHERE type IN {_SUC_IN} AND {refund_exclusion} AND effective_date BETWEEN :df_date AND :dt_date), 0), 0) AS commission_cost,
+                    CASE WHEN COALESCE(SUM(amount) FILTER (WHERE type IN {_SUC_IN} AND {refund_exclusion} AND effective_date BETWEEN :df_date AND :dt_date), 0) < 0 THEN COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_SUC_IN} AND {refund_exclusion} AND effective_date BETWEEN :df_date AND :dt_date), 0) ELSE 0 END AS commission_cost_vat_delta,
                     COALESCE(LEAST(SUM(amount) FILTER (WHERE type IN {_FSF_IN} AND {refund_exclusion} AND effective_date BETWEEN :df_date AND :dt_date), 0), 0) AS featuring_commission_cost,
+                    CASE WHEN COALESCE(SUM(amount) FILTER (WHERE type IN {_FSF_IN} AND {refund_exclusion} AND effective_date BETWEEN :df_date AND :dt_date), 0) < 0 THEN COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_FSF_IN} AND {refund_exclusion} AND effective_date BETWEEN :df_date AND :dt_date), 0) ELSE 0 END AS featuring_commission_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_ADS_IN}          AND effective_date BETWEEN :df_date AND :dt_date), 0) AS ads_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_ADS_IN}          AND effective_date BETWEEN :df_date AND :dt_date), 0) AS ads_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE {_SMART_SHIPPING_WHERE} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS smart_shipping_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE {_SMART_SHIPPING_WHERE} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS smart_shipping_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_SMART_FORECAST_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS smart_forecast_cost,
                     COALESCE(SUM(amount) FILTER (WHERE {_SHIPPING_PASSTHROUGH_WHERE} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS shipping_passthrough_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FOREIGN_IN}      AND effective_date BETWEEN :df_date AND :dt_date), 0) AS foreign_shipping_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FEATURING_IN}    AND effective_date BETWEEN :df_date AND :dt_date), 0) AS featuring_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_FEATURING_IN}    AND effective_date BETWEEN :df_date AND :dt_date), 0) AS featuring_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_COINS_IN}        AND effective_date BETWEEN :df_date AND :dt_date), 0) AS coins_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_COINS_IN}        AND effective_date BETWEEN :df_date AND :dt_date), 0) AS coins_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_CAMPAIGN_COST_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS campaign_commission_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_CAMPAIGN_COST_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS campaign_commission_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_CAMPAIGN_BONUS_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS campaign_bonus,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_PRICE_ADJUST_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS price_adjust_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_PROTECT_IN}      AND effective_date BETWEEN :df_date AND :dt_date), 0) AS protect_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_PROTECT_IN}      AND effective_date BETWEEN :df_date AND :dt_date), 0) AS protect_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_LOCAL_IN}        AND effective_date BETWEEN :df_date AND :dt_date), 0) AS local_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_LOCAL_IN}        AND effective_date BETWEEN :df_date AND :dt_date), 0) AS local_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_SUBSCRIPTION_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS subscription_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_SUBSCRIPTION_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS subscription_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS other_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS other_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_REFUND_IN}       AND effective_date BETWEEN :df_date AND :dt_date), 0) AS refund_commission,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_BASE_IN}  AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_base_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_STORAGE_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_storage_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_RETURNS_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_returns_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_SUBS_IN}  AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_subscription_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_OTHER_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_other_cost,
-                    COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_IN}       AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment
+                    COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_IN}       AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_FULFIL_IN}       AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_vat_delta,
+            COALESCE(SUM(ABS(amount)) FILTER (WHERE effective_date BETWEEN :df_date AND :dt_date AND (type IN {_SUC_IN} OR type IN {_FSF_IN} OR type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE} OR type IN {_FEATURING_IN} OR type IN {_COINS_IN} OR type IN {_CAMPAIGN_COST_IN} OR type IN {_PROTECT_IN} OR type IN {_LOCAL_IN} OR type IN {_SUBSCRIPTION_IN} OR type IN {_FULFIL_IN} OR (type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN}))), 0) AS billing_vat_weight,
+            COALESCE(SUM(ABS(amount)) FILTER (WHERE effective_date BETWEEN :df_date AND :dt_date AND (type IN {_SUC_IN} OR type IN {_FSF_IN} OR type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE} OR type IN {_FEATURING_IN} OR type IN {_COINS_IN} OR type IN {_CAMPAIGN_COST_IN} OR type IN {_PROTECT_IN} OR type IN {_LOCAL_IN} OR type IN {_SUBSCRIPTION_IN} OR type IN {_FULFIL_IN} OR (type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN})) AND tax_percentage IS NULL AND tax_annotation IS NULL), 0) AS billing_vat_default_weight
                 FROM attributed_billing
             """)
         else:
@@ -899,28 +923,42 @@ class DashboardEngine:
                 )
                 SELECT
                     COALESCE(LEAST(SUM(amount) FILTER (WHERE type IN {_SUC_IN} AND {refund_exclusion} AND effective_date BETWEEN :df_date AND :dt_date), 0), 0) AS commission_cost,
+                    CASE WHEN COALESCE(SUM(amount) FILTER (WHERE type IN {_SUC_IN} AND {refund_exclusion} AND effective_date BETWEEN :df_date AND :dt_date), 0) < 0 THEN COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_SUC_IN} AND {refund_exclusion} AND effective_date BETWEEN :df_date AND :dt_date), 0) ELSE 0 END AS commission_cost_vat_delta,
                     COALESCE(LEAST(SUM(amount) FILTER (WHERE type IN {_FSF_IN} AND {refund_exclusion} AND effective_date BETWEEN :df_date AND :dt_date), 0), 0) AS featuring_commission_cost,
+                    CASE WHEN COALESCE(SUM(amount) FILTER (WHERE type IN {_FSF_IN} AND {refund_exclusion} AND effective_date BETWEEN :df_date AND :dt_date), 0) < 0 THEN COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_FSF_IN} AND {refund_exclusion} AND effective_date BETWEEN :df_date AND :dt_date), 0) ELSE 0 END AS featuring_commission_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_ADS_IN}          AND effective_date BETWEEN :df_date AND :dt_date), 0) AS ads_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_ADS_IN}          AND effective_date BETWEEN :df_date AND :dt_date), 0) AS ads_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE {_SMART_SHIPPING_WHERE} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS smart_shipping_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE {_SMART_SHIPPING_WHERE} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS smart_shipping_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_SMART_FORECAST_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS smart_forecast_cost,
                     COALESCE(SUM(amount) FILTER (WHERE {_SHIPPING_PASSTHROUGH_WHERE} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS shipping_passthrough_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FOREIGN_IN}      AND effective_date BETWEEN :df_date AND :dt_date), 0) AS foreign_shipping_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FEATURING_IN}    AND effective_date BETWEEN :df_date AND :dt_date), 0) AS featuring_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_FEATURING_IN}    AND effective_date BETWEEN :df_date AND :dt_date), 0) AS featuring_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_COINS_IN}        AND effective_date BETWEEN :df_date AND :dt_date), 0) AS coins_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_COINS_IN}        AND effective_date BETWEEN :df_date AND :dt_date), 0) AS coins_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_CAMPAIGN_COST_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS campaign_commission_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_CAMPAIGN_COST_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS campaign_commission_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_CAMPAIGN_BONUS_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS campaign_bonus,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_PRICE_ADJUST_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS price_adjust_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_PROTECT_IN}      AND effective_date BETWEEN :df_date AND :dt_date), 0) AS protect_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_PROTECT_IN}      AND effective_date BETWEEN :df_date AND :dt_date), 0) AS protect_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_LOCAL_IN}        AND effective_date BETWEEN :df_date AND :dt_date), 0) AS local_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_LOCAL_IN}        AND effective_date BETWEEN :df_date AND :dt_date), 0) AS local_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_SUBSCRIPTION_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS subscription_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_SUBSCRIPTION_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS subscription_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS other_cost,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS other_cost_vat_delta,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_REFUND_IN}       AND effective_date BETWEEN :df_date AND :dt_date), 0) AS refund_commission,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_BASE_IN}  AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_base_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_STORAGE_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_storage_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_RETURNS_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_returns_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_SUBS_IN}  AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_subscription_cost,
                     COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_OTHER_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_other_cost,
-                    COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_IN}       AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment
+                    COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_IN}       AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment,
+                    COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_FULFIL_IN}       AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_vat_delta,
+            COALESCE(SUM(ABS(amount)) FILTER (WHERE effective_date BETWEEN :df_date AND :dt_date AND (type IN {_SUC_IN} OR type IN {_FSF_IN} OR type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE} OR type IN {_FEATURING_IN} OR type IN {_COINS_IN} OR type IN {_CAMPAIGN_COST_IN} OR type IN {_PROTECT_IN} OR type IN {_LOCAL_IN} OR type IN {_SUBSCRIPTION_IN} OR type IN {_FULFIL_IN} OR (type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN}))), 0) AS billing_vat_weight,
+            COALESCE(SUM(ABS(amount)) FILTER (WHERE effective_date BETWEEN :df_date AND :dt_date AND (type IN {_SUC_IN} OR type IN {_FSF_IN} OR type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE} OR type IN {_FEATURING_IN} OR type IN {_COINS_IN} OR type IN {_CAMPAIGN_COST_IN} OR type IN {_PROTECT_IN} OR type IN {_LOCAL_IN} OR type IN {_SUBSCRIPTION_IN} OR type IN {_FULFIL_IN} OR (type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN})) AND tax_percentage IS NULL AND tax_annotation IS NULL), 0) AS billing_vat_default_weight
                 FROM attributed_billing
             """)
 
@@ -945,6 +983,55 @@ class DashboardEngine:
             GROUP BY type HAVING SUM(amount) <> 0 ORDER BY type
         """)
         unknown_billing_types = list(self.db.execute(unknown_sql, billing_params).scalars())
+
+        # Delivery belongs to the account, never to an individual SKU.
+        delivery_paid = delivery_cost = delivery_cost_net = Decimal("0")
+        if not search:
+            delivery_sql = text(billing_cte + f"""
+                , delivery_sold_orders AS (
+                    SELECT order_id
+                    FROM orders_raw
+                    WHERE tenant_id = :tenant_id
+                      AND order_id IS NOT NULL
+                      AND status = 'READY_FOR_PROCESSING'
+                    GROUP BY order_id
+                ),
+                delivery_refunds AS (
+                    SELECT order_id, COALESCE(SUM(delivery_amount), 0) AS refunded
+                    FROM payment_refunds_raw
+                    WHERE tenant_id = :tenant_id
+                      AND order_id IS NOT NULL
+                      AND status IN ('SUCCESS', 'PARTIAL')
+                    GROUP BY order_id
+                )
+                -- Buyer payment counts only for real sales (same rule as revenue),
+                -- minus delivery money refunded to the buyer. Billing credits keep
+                -- their sign, so a net refund of carrier fees lowers the cost.
+                SELECT COALESCE(SUM(paid), 0) AS paid,
+                       -COALESCE(SUM(cost), 0) AS cost,
+                       -COALESCE(SUM(cost_net), 0) AS cost_net
+                FROM (
+                    SELECT ab.account_id, ab.order_id,
+                           CASE WHEN MAX(dso.order_id) IS NULL THEN 0
+                                ELSE GREATEST(MAX(ab.order_delivery_amount) - COALESCE(MAX(dr.refunded), 0), 0)
+                           END AS paid,
+                           SUM(ab.amount) AS cost,
+                           SUM(ab.amount / (1 + COALESCE(ab.tax_percentage,
+                               CASE WHEN ab.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0)) AS cost_net
+                    FROM attributed_billing ab
+                    LEFT JOIN delivery_sold_orders dso ON dso.order_id = ab.order_id
+                    LEFT JOIN delivery_refunds dr ON dr.order_id = ab.order_id
+                    WHERE ab.order_id IS NOT NULL
+                      AND ({_SHIPPING_PASSTHROUGH_WHERE} OR ab.type IN {_FOREIGN_IN})
+                      AND ab.effective_date BETWEEN :df_date AND :dt_date
+                    GROUP BY ab.account_id, ab.order_id
+                ) delivery_orders
+            """)
+            delivery_row = self.db.execute(delivery_sql, billing_params).mappings().one()
+            delivery_paid = _d(delivery_row["paid"])
+            delivery_cost = _d(delivery_row["cost"])
+            delivery_cost_net = _d(delivery_row["cost_net"])
+        delivery_paid_net = _gross_to_net_23(delivery_paid)
 
         if search:
             returns_row = {
@@ -1102,9 +1189,13 @@ class DashboardEngine:
             + fulfillment
         )  # all negative; shipping_passthrough_cost excluded (buyer-paid passthrough)
         total_allegro = Decimal("0") - total_allegro_signed  # keep sign: credits may outweigh costs
-        total_allegro_net = _gross_to_net_23(total_allegro)
+        total_allegro_net = _gross_to_net_23(total_allegro) - _billing_vat_delta(
+            br, ("commission_cost", "featuring_commission_cost", "smart_shipping_cost", "featuring_cost",
+                 "coins_cost", "campaign_commission_cost", "protect_cost", "local_cost", "subscription_cost", "other_cost", "fulfillment")
+        ) - (_d(br["ads_cost_vat_delta"]) if ads_cost_source != "imported" and not search else Decimal("0"))
 
         return PnLSummary(
+            billing_vat_default_share=_billing_default_share(br),
             period_label=period.label,
             date_from=period.date_from_str,
             date_to=period.date_to_str,
@@ -1114,6 +1205,12 @@ class DashboardEngine:
             sales_net_value=_s(gross_sales_value_net),
             buyer_shipping_revenue=_s(buyer_shipping_revenue),
             buyer_shipping_revenue_net=_s(buyer_shipping_revenue_net),
+            delivery_buyer_paid=_s(delivery_paid),
+            delivery_buyer_paid_net=_s(delivery_paid_net),
+            delivery_carrier_cost=_s(delivery_cost),
+            delivery_carrier_cost_net=_s(delivery_cost_net),
+            delivery_result=_s(delivery_paid - delivery_cost),
+            delivery_result_net=_s(delivery_paid_net - delivery_cost_net),
             units_sold=net_units,
             orders_count=net_orders_count,
             commission_cost=_s(abs(commission_cost)),
@@ -1606,7 +1703,10 @@ class DashboardEngine:
                 + fulfillment_val + fulfillment_alloc
             )
             total_allegro = Decimal("0") - total_allegro_signed  # keep sign: credits may outweigh costs
-            total_allegro_net = _gross_to_net_23(total_allegro)
+            total_allegro_net = (_gross_to_net_23(total_allegro)
+                - _billing_vat_delta(b, ("commission_cost", "featuring_commission_cost", "coins_cost", "campaign_commission_cost", "smart_shipping_cost", "featuring_cost", "fulfillment"))
+                - share * _billing_vat_delta(acct_totals, ("protect_cost", "local_cost", "subscription_cost", "other_cost", "fulfillment"))
+                - _allocated_ads_vat_delta(acct_totals, ads_alloc))
             encrypted_cost = None
             if r["cost_ciphertext"] and r["cost_nonce"]:
                 encrypted_cost = {
@@ -2004,13 +2104,17 @@ class DashboardEngine:
             + protect_alloc + local_alloc + subscription_alloc + other_alloc
             + fulfillment + fulfillment_alloc
         )
-        total_allegro_net = _gross_to_net_23(Decimal("0") - total_allegro_signed)
+        total_allegro_net = (_gross_to_net_23(Decimal("0") - total_allegro_signed)
+            - _billing_vat_delta(br, ("commission_cost", "featuring_commission_cost", "coins_cost", "campaign_commission_cost", "smart_shipping_cost", "featuring_cost", "fulfillment"))
+            - share * _billing_vat_delta(acct, ("protect_cost", "local_cost", "subscription_cost", "other_cost", "fulfillment"))
+            - _allocated_ads_vat_delta(acct, ads_alloc))
         detail_segments = build_cost_segments(
             self.db, self.tenant_id,
             {sku_key: meta["cost_source_sku_id"]} if meta["cost_source_sku_id"] else {},
             period.date_from, period.date_to, currency, account_id,
         ).get(sku_key)
         return ProductDetail(
+            billing_vat_default_share=_billing_default_share(br, acct, share),
             cost_segments=[{**segment, "share": str(segment["share"].quantize(Decimal("0.000001"))), "units": str((cogs_units * segment["share"]).quantize(Decimal("0.0001")))}
                            for segment in detail_segments] if detail_segments else None,
             sku_id=int(meta["sku_id"]),
@@ -2152,21 +2256,31 @@ def _build_attributed_acct_billing_sql(account_id: int | None, type_in: str) -> 
         SELECT
             COALESCE(SUM(amount) FILTER (WHERE effective_date BETWEEN :df_date AND :dt_date),                                                                      0) AS total,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_ADS_IN}          AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS ads_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_ADS_IN}          AND effective_date BETWEEN :df_date AND :dt_date), 0) AS ads_cost_vat_delta,
             COALESCE(SUM(amount) FILTER (WHERE {_SMART_SHIPPING_WHERE} AND effective_date BETWEEN :df_date AND :dt_date),                0) AS smart_shipping_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE {_SMART_SHIPPING_WHERE} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS smart_shipping_cost_vat_delta,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_SMART_FORECAST_IN} AND effective_date BETWEEN :df_date AND :dt_date),           0) AS smart_forecast_cost,
             COALESCE(SUM(amount) FILTER (WHERE {_SHIPPING_PASSTHROUGH_WHERE} AND effective_date BETWEEN :df_date AND :dt_date),                0) AS shipping_passthrough_cost,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_FOREIGN_IN}      AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS foreign_shipping_cost,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_FEATURING_IN}    AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS featuring_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_FEATURING_IN}    AND effective_date BETWEEN :df_date AND :dt_date), 0) AS featuring_cost_vat_delta,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_PROTECT_IN}      AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS protect_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_PROTECT_IN}      AND effective_date BETWEEN :df_date AND :dt_date), 0) AS protect_cost_vat_delta,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_LOCAL_IN}        AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS local_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_LOCAL_IN}        AND effective_date BETWEEN :df_date AND :dt_date), 0) AS local_cost_vat_delta,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_SUBSCRIPTION_IN} AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS subscription_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_SUBSCRIPTION_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS subscription_cost_vat_delta,
             COALESCE(SUM(amount) FILTER (WHERE type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS other_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN} AND effective_date BETWEEN :df_date AND :dt_date), 0) AS other_cost_vat_delta,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_BASE_IN}  AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS fulfillment_base_cost,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_STORAGE_IN} AND effective_date BETWEEN :df_date AND :dt_date),                                      0) AS fulfillment_storage_cost,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_RETURNS_IN} AND effective_date BETWEEN :df_date AND :dt_date),                                      0) AS fulfillment_returns_cost,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_SUBS_IN}  AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS fulfillment_subscription_cost,
             COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_OTHER_IN} AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS fulfillment_other_cost,
-            COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_IN}       AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS fulfillment
+            COALESCE(SUM(amount) FILTER (WHERE type IN {_FULFIL_IN}       AND effective_date BETWEEN :df_date AND :dt_date),                                        0) AS fulfillment,
+            COALESCE(SUM(CASE WHEN COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE amount / (1 + COALESCE(tax_percentage, CASE WHEN tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - amount / 1.23 END) FILTER (WHERE type IN {_FULFIL_IN}       AND effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_vat_delta,
+            COALESCE(SUM(ABS(amount)) FILTER (WHERE effective_date BETWEEN :df_date AND :dt_date AND (type IN {_SUC_IN} OR type IN {_FSF_IN} OR type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE} OR type IN {_FEATURING_IN} OR type IN {_COINS_IN} OR type IN {_CAMPAIGN_COST_IN} OR type IN {_PROTECT_IN} OR type IN {_LOCAL_IN} OR type IN {_SUBSCRIPTION_IN} OR type IN {_FULFIL_IN} OR (type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN}))), 0) AS billing_vat_weight,
+            COALESCE(SUM(ABS(amount)) FILTER (WHERE effective_date BETWEEN :df_date AND :dt_date AND (type IN {_SUC_IN} OR type IN {_FSF_IN} OR type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE} OR type IN {_FEATURING_IN} OR type IN {_COINS_IN} OR type IN {_CAMPAIGN_COST_IN} OR type IN {_PROTECT_IN} OR type IN {_LOCAL_IN} OR type IN {_SUBSCRIPTION_IN} OR type IN {_FULFIL_IN} OR (type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN})) AND tax_percentage IS NULL AND tax_annotation IS NULL), 0) AS billing_vat_default_weight
         FROM attributed_billing
     """)
 
@@ -2304,18 +2418,27 @@ def _build_attributed_sku_billing_sql(account_id: int | None) -> text:
         SELECT
             b.sku AS sku,
             COALESCE(LEAST(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_SUC_IN} AND {refund_exclusion} AND b.effective_date BETWEEN :df_date AND :dt_date), 0), 0) AS commission_cost,
+            CASE WHEN COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_SUC_IN} AND {refund_exclusion} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) < 0 THEN COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE b.type IN {_SUC_IN} AND {refund_exclusion} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) ELSE 0 END AS commission_cost_vat_delta,
             COALESCE(LEAST(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_FSF_IN} AND {refund_exclusion} AND b.effective_date BETWEEN :df_date AND :dt_date), 0), 0) AS featuring_commission_cost,
+            CASE WHEN COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_FSF_IN} AND {refund_exclusion} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) < 0 THEN COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE b.type IN {_FSF_IN} AND {refund_exclusion} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) ELSE 0 END AS featuring_commission_cost_vat_delta,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE {_SMART_SHIPPING_WHERE_B} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS smart_shipping_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE {_SMART_SHIPPING_WHERE_B} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS smart_shipping_cost_vat_delta,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_SMART_FORECAST_IN} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS smart_forecast_cost,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE {_SHIPPING_PASSTHROUGH_WHERE_B} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS shipping_passthrough_cost,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_FOREIGN_IN}      AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS foreign_shipping_cost,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_FEATURING_IN}    AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS featuring_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE b.type IN {_FEATURING_IN}    AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS featuring_cost_vat_delta,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_COINS_IN}        AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS coins_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE b.type IN {_COINS_IN}        AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS coins_cost_vat_delta,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_CAMPAIGN_COST_IN} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS campaign_commission_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE b.type IN {_CAMPAIGN_COST_IN} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS campaign_commission_cost_vat_delta,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_CAMPAIGN_BONUS_IN} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS campaign_bonus,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_PRICE_ADJUST_IN} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS price_adjust_cost,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_REFUND_IN}       AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS refund_commission,
-            COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_FULFIL_IN}       AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment
+            COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_FULFIL_IN}       AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment,
+            COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE b.type IN {_FULFIL_IN}       AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_vat_delta,
+            COALESCE(SUM(ABS(b.allocated_amount)) FILTER (WHERE b.effective_date BETWEEN :df_date AND :dt_date AND (b.type IN {_SUC_IN} OR b.type IN {_FSF_IN} OR b.type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE_B} OR b.type IN {_FEATURING_IN} OR b.type IN {_COINS_IN} OR b.type IN {_CAMPAIGN_COST_IN} OR b.type IN {_PROTECT_IN} OR b.type IN {_LOCAL_IN} OR b.type IN {_SUBSCRIPTION_IN} OR b.type IN {_FULFIL_IN} OR (b.type NOT IN {_ALL_KNOWN_IN} AND b.type NOT IN {_EXCL_IN}))), 0) AS billing_vat_weight,
+            COALESCE(SUM(ABS(b.allocated_amount)) FILTER (WHERE b.effective_date BETWEEN :df_date AND :dt_date AND (b.type IN {_SUC_IN} OR b.type IN {_FSF_IN} OR b.type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE_B} OR b.type IN {_FEATURING_IN} OR b.type IN {_COINS_IN} OR b.type IN {_CAMPAIGN_COST_IN} OR b.type IN {_PROTECT_IN} OR b.type IN {_LOCAL_IN} OR b.type IN {_SUBSCRIPTION_IN} OR b.type IN {_FULFIL_IN} OR (b.type NOT IN {_ALL_KNOWN_IN} AND b.type NOT IN {_EXCL_IN})) AND b.tax_percentage IS NULL AND b.tax_annotation IS NULL), 0) AS billing_vat_default_weight
         FROM attributed_billing b
         WHERE b.sku IS NOT NULL
         GROUP BY b.sku
@@ -2448,18 +2571,27 @@ def _build_attributed_sku_detail_billing_sql(account_id: int | None) -> text:
         )
         SELECT
             COALESCE(LEAST(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_SUC_IN} AND {refund_exclusion} AND b.effective_date BETWEEN :df_date AND :dt_date), 0), 0) AS commission_cost,
+            CASE WHEN COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_SUC_IN} AND {refund_exclusion} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) < 0 THEN COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE b.type IN {_SUC_IN} AND {refund_exclusion} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) ELSE 0 END AS commission_cost_vat_delta,
             COALESCE(LEAST(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_FSF_IN} AND {refund_exclusion} AND b.effective_date BETWEEN :df_date AND :dt_date), 0), 0) AS featuring_commission_cost,
+            CASE WHEN COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_FSF_IN} AND {refund_exclusion} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) < 0 THEN COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE b.type IN {_FSF_IN} AND {refund_exclusion} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) ELSE 0 END AS featuring_commission_cost_vat_delta,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE {_SMART_SHIPPING_WHERE_B} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS smart_shipping_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE {_SMART_SHIPPING_WHERE_B} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS smart_shipping_cost_vat_delta,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_SMART_FORECAST_IN} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS smart_forecast_cost,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE {_SHIPPING_PASSTHROUGH_WHERE_B} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS shipping_passthrough_cost,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_FOREIGN_IN}      AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS foreign_shipping_cost,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_FEATURING_IN}    AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS featuring_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE b.type IN {_FEATURING_IN}    AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS featuring_cost_vat_delta,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_COINS_IN}        AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS coins_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE b.type IN {_COINS_IN}        AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS coins_cost_vat_delta,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_CAMPAIGN_COST_IN} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS campaign_commission_cost,
+            COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE b.type IN {_CAMPAIGN_COST_IN} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS campaign_commission_cost_vat_delta,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_CAMPAIGN_BONUS_IN} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS campaign_bonus,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_PRICE_ADJUST_IN} AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS price_adjust_cost,
             COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_REFUND_IN}       AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS refund_commission,
-            COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_FULFIL_IN}       AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment
+            COALESCE(SUM(b.allocated_amount) FILTER (WHERE b.type IN {_FULFIL_IN}       AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment,
+            COALESCE(SUM(CASE WHEN COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) = {DEFAULT_BILLING_VAT} THEN 0 ELSE b.allocated_amount / (1 + COALESCE(b.tax_percentage, CASE WHEN b.tax_annotation IS NOT NULL THEN 0 ELSE {DEFAULT_BILLING_VAT} END) / 100.0) - b.allocated_amount / 1.23 END) FILTER (WHERE b.type IN {_FULFIL_IN}       AND b.effective_date BETWEEN :df_date AND :dt_date), 0) AS fulfillment_vat_delta,
+            COALESCE(SUM(ABS(b.allocated_amount)) FILTER (WHERE b.effective_date BETWEEN :df_date AND :dt_date AND (b.type IN {_SUC_IN} OR b.type IN {_FSF_IN} OR b.type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE_B} OR b.type IN {_FEATURING_IN} OR b.type IN {_COINS_IN} OR b.type IN {_CAMPAIGN_COST_IN} OR b.type IN {_PROTECT_IN} OR b.type IN {_LOCAL_IN} OR b.type IN {_SUBSCRIPTION_IN} OR b.type IN {_FULFIL_IN} OR (b.type NOT IN {_ALL_KNOWN_IN} AND b.type NOT IN {_EXCL_IN}))), 0) AS billing_vat_weight,
+            COALESCE(SUM(ABS(b.allocated_amount)) FILTER (WHERE b.effective_date BETWEEN :df_date AND :dt_date AND (b.type IN {_SUC_IN} OR b.type IN {_FSF_IN} OR b.type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE_B} OR b.type IN {_FEATURING_IN} OR b.type IN {_COINS_IN} OR b.type IN {_CAMPAIGN_COST_IN} OR b.type IN {_PROTECT_IN} OR b.type IN {_LOCAL_IN} OR b.type IN {_SUBSCRIPTION_IN} OR b.type IN {_FULFIL_IN} OR (b.type NOT IN {_ALL_KNOWN_IN} AND b.type NOT IN {_EXCL_IN})) AND b.tax_percentage IS NULL AND b.tax_annotation IS NULL), 0) AS billing_vat_default_weight
         FROM attributed_billing b
         WHERE b.sku = :sku
     """)
@@ -2997,6 +3129,24 @@ def _allocate_signed_amount_by_weight(
         amount = base + (cent if key in increments else Decimal("0.00"))
         allocated[key] = (amount * sign).quantize(cent)
     return allocated
+
+
+def _billing_default_share(row, account=None, share=Decimal("0")) -> str:
+    total = _d(row.get("billing_vat_weight", 0))
+    default = _d(row.get("billing_vat_default_weight", 0))
+    if account is not None:
+        total += share * _d(account.get("billing_vat_weight", 0))
+        default += share * _d(account.get("billing_vat_default_weight", 0))
+    return str(default / total if total else Decimal("0"))
+
+
+def _billing_vat_delta(row, categories) -> Decimal:
+    return sum((_d(row.get(name + "_vat_delta", 0)) for name in categories), Decimal("0"))
+
+
+def _allocated_ads_vat_delta(row, allocated: Decimal) -> Decimal:
+    gross = _d(row.get("ads_cost", 0))
+    return _d(row.get("ads_cost_vat_delta", 0)) * allocated / gross if gross else Decimal("0")
 
 
 def _gross_to_net_23(v: Decimal) -> Decimal:

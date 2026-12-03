@@ -62,6 +62,8 @@ class BillingRaw(Base):
     type: Mapped[str | None] = mapped_column(String(64))
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
     currency: Mapped[str] = mapped_column(String(3), default="PLN")
+    tax_percentage: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    tax_annotation: Mapped[str | None] = mapped_column(String(32))
     occurred_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     ads_service_date: Mapped[date | None] = mapped_column(Date, index=True)
     shipping_is_smart: Mapped[bool | None] = mapped_column(Boolean)

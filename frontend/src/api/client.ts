@@ -1,6 +1,7 @@
 import axios from 'axios'
 import type { AxiosError, InternalAxiosRequestConfig } from 'axios'
 import { appUrl } from '../config/brand'
+import { OPERATOR_LOGIN_PATH } from '../config/operatorLogin'
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || '/api/v1'
 
@@ -29,7 +30,7 @@ api.interceptors.response.use(
     const status = error?.response?.status
     const config = error.config as RetriableRequestConfig | undefined
     const url = String(config?.url || '')
-    const publicPaths = ['/', '/login', '/admiiii123', '/register', '/security', '/privacy', '/terms', '/regulamin', '/activate', '/pobierz']
+    const publicPaths = ['/', '/login', OPERATOR_LOGIN_PATH, '/register', '/security', '/privacy', '/terms', '/regulamin', '/activate', '/pobierz']
     const isPublicPath = publicPaths.includes(window.location.pathname)
     const isRefreshCall = url.includes('/auth/refresh')
     const isLoginCall = url.includes('/auth/login')
@@ -59,7 +60,7 @@ api.interceptors.response.use(
     }
 
     if (status === 401 && !isMeCall && !isPublicPath) {
-      const loginPath = window.location.pathname.startsWith('/admin') ? '/admiiii123' : '/login'
+      const loginPath = window.location.pathname.startsWith('/admin') ? OPERATOR_LOGIN_PATH : '/login'
       window.location.href = appUrl(`${loginPath}?next=${encodeURIComponent(window.location.pathname)}`)
     }
     return Promise.reject(error)
@@ -455,6 +456,9 @@ export interface PnLSummary {
   period_label: string; date_from: string; date_to: string
   revenue_gross: string; revenue_net: string; sales_gross_value: string; sales_net_value: string
   buyer_shipping_revenue: string; buyer_shipping_revenue_net: string; units_sold: number; orders_count: number
+  delivery_buyer_paid?: string; delivery_buyer_paid_net?: string
+  delivery_carrier_cost?: string; delivery_carrier_cost_net?: string
+  delivery_result?: string; delivery_result_net?: string
   comparison_label?: string
   comparison_revenue_gross?: string
   comparison_revenue_net?: string
@@ -809,6 +813,7 @@ export interface OrderLineItem {
   historical_encrypted_cost?: EncryptedValue | null; historical_cost_source?: 'history' | 'before_history' | null
   line_item_id: string; sku: string | null; sku_id: number | null; sku_name: string
   offer_id: string | null; quantity: number
+  returned_units: number; refunded_units: number
   vat_rate: string
   unit_price: string; revenue: string
   encrypted_cost: EncryptedValue | null; cogs: string | null
@@ -818,6 +823,8 @@ export interface RecentOrder {
   order_id: string; bought_at: string | null; buyer_login: string | null
   status: string | null; account_id: number; account_name: string | null
   items: OrderLineItem[]
+  return_status: 'approved' | 'pending' | 'rejected' | null
+  refund: { total_gross: string; delivery_gross: string; goods_gross: string; goods_net: string; refunded_at: string | null; kind: 'return' | 'cancel' | 'partial' } | null
   revenue: string; cogs: string | null; costs_total: string; smart_cost: string
   revenue_net: string; costs_total_net?: string; smart_cost_net?: string
   profit_net: string | null; margin_pct: string | null
@@ -849,6 +856,8 @@ export interface LastSync {
 export interface AccountSyncStatus {
   account_id: number; account_name: string; color: string
   is_connected: boolean; last_sync: LastSync | null
+  last_success_at: string | null; last_error_at: string | null; last_error: string | null
+  health: 'ok' | 'stale' | 'error' | 'never' | 'paused'; imports_paused: boolean
 }
 export const importApi = {
   sync: (accountId: number, days = 90) =>

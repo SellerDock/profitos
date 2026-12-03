@@ -8,6 +8,7 @@ import { useCostBasis } from '../context/CostBasisContext'
 import { useFinancialDisplayMode } from '../context/FinancialDisplayModeContext'
 import { decryptCost } from '../crypto/financialVault'
 import { yieldToBrowser } from '../utils/browserYield'
+import { orderRefundProfit } from '../utils/orderRefund'
 import { summarizeOrderCosts } from '../utils/costCompleteness'
 import {
   f, num as n, pln as plnFmt, costPln, grossToNet23, grossToNetByRate,
@@ -32,6 +33,13 @@ function profitClass(v: string | null | undefined): string {
   const n = Number(v)
   if (isNaN(n) || n === 0) return 'text-slate-400'
   return n > 0 ? 'text-emerald-400' : 'text-red-400'
+}
+
+function RefundBadge({ order, isVatPayer }: { order: RecentOrder; isVatPayer: boolean }) {
+  if (!order.refund) return null
+  const r = order.refund
+  const amount = isVatPayer ? Number(r.goods_net) + Number(r.delivery_gross) / 1.23 : Number(r.total_gross)
+  return <div className="mt-1 text-xs font-medium text-amber-700"><span className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-amber-900">{r.kind === 'return' ? 'Zwrot' : r.kind === 'cancel' ? 'Anulowane' : 'Częściowy zwrot'}</span> <span className="tabular-nums">{pln(String(amount))}</span></div>
 }
 
 const profitLabel = (showNet: boolean) => showNet ? 'Zysk netto' : 'Zysk brutto'
@@ -148,10 +156,10 @@ function OrderDetail({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bo
                 </span>
               </div>
               <div className="flex items-center justify-between px-3 py-2 bg-slate-800/40">
-                <span className="text-slate-200 font-semibold">{profitLabel(isVatPayer)}</span>
-                <span className={`font-bold tabular-nums ${profitClass(order.profit_net)}`}>{order.profit_net == null ? 'brak kosztu' : pln(order.profit_net)}</span>
+                <span className="text-slate-200 font-semibold">{order.refund ? 'Zysk po zwrocie' : profitLabel(isVatPayer)}</span>
+                <span title={order.profit_net == null ? 'Brak kosztu zakupu lub zablokowany sejf' : undefined} className={`font-bold tabular-nums ${profitClass(order.profit_net)}`}>{order.profit_net == null ? (order.refund ? '–' : 'brak kosztu') : pln(order.profit_net)}</span>
               </div>
-              <p className="text-xs text-slate-400">Wynik wstępny – bez reklam, kosztów wspólnych konta i zwrotów. Pełny wynik na dashboardzie.</p>
+              <p className="text-xs text-slate-400">Wynik wstępny – bez reklam i kosztów wspólnych konta. Zwroty uwzględnione, gdy Allegro je rozliczyło. Pełny wynik na dashboardzie.</p>
               {(order.margin_pct !== null || order.profit_net === null) && (
                 <div className="flex items-center justify-between px-3 py-1.5 text-slate-500">
                   <span>Marża</span>
@@ -238,10 +246,11 @@ function OrderCard({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bool
         </div>
       </div>
 
+      <RefundBadge order={order} isVatPayer={isVatPayer} />
       <div className="mt-3 flex items-end justify-between gap-3 border-t border-slate-800 pt-3">
         <div>
-          <p className="text-[11px] text-slate-500">{profitLabel(isVatPayer)}</p>
-          <p className={`text-xl font-bold tabular-nums ${profitClass(order.profit_net)}`}>{order.profit_net == null ? 'brak kosztu' : pln(order.profit_net)}</p>
+          <p className="text-[11px] text-slate-500">{order.refund ? 'Zysk po zwrocie' : profitLabel(isVatPayer)}</p>
+          <p title={order.profit_net == null ? 'Brak kosztu zakupu lub zablokowany sejf' : undefined} className={`text-xl font-bold tabular-nums ${profitClass(order.profit_net)}`}>{order.profit_net == null ? (order.refund ? '–' : 'brak kosztu') : pln(order.profit_net)}</p>
         </div>
         <div className="text-right">
           <p className="text-[11px] text-slate-500">Marża</p>
@@ -251,7 +260,7 @@ function OrderCard({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bool
         </div>
       </div>
 
-      <p className="text-xs text-slate-400 mt-1">Wynik wstępny – bez reklam, kosztów wspólnych konta i zwrotów. Pełny wynik na dashboardzie.</p>
+      <p className="text-xs text-slate-400 mt-1">Wynik wstępny – bez reklam i kosztów wspólnych konta. Zwroty uwzględnione, gdy Allegro je rozliczyło. Pełny wynik na dashboardzie.</p>
 
       <div className="mt-3 grid grid-cols-2 gap-3">
         <div>
@@ -361,7 +370,8 @@ export default function Orders() {
         const costsTotalNet = grossToNet23(order.costs_total)
         const smartCostNet = grossToNet23(order.smart_cost)
         const costsTotalBase = isVatPayer ? costsTotalNet : Number(order.costs_total)
-        const profit = missingCostItems > 0 ? null : revenueBase - cogs - costsTotalBase
+        const preliminaryProfit = missingCostItems > 0 ? null : revenueBase - cogs - costsTotalBase
+        const profit = orderRefundProfit(preliminaryProfit, order.refund, items, isVatPayer)
         const margin = profit != null && revenueBase > 0 ? (profit / revenueBase) * 100 : null
         next.push({
           ...order,
@@ -453,7 +463,7 @@ export default function Orders() {
             <p className={`text-xl font-bold tabular-nums mt-1 ${profitClass(String(totals.profit_net))}`}>
               {pln(String(totals.profit_net))}
             </p>
-            <p className="text-xs text-slate-400 mt-1">Wynik wstępny – bez reklam, kosztów wspólnych konta i zwrotów. Pełny wynik na dashboardzie.</p>
+            <p className="text-xs text-slate-400 mt-1">Wynik wstępny – bez reklam i kosztów wspólnych konta. Zwroty uwzględnione, gdy Allegro je rozliczyło. Pełny wynik na dashboardzie.</p>
             {totals.missing_orders > 0 && <p className="text-xs text-slate-400 mt-1">Nie obejmuje zamówień bez kosztu zakupu: {totals.missing_orders}</p>}
           </div>
         </div>
@@ -511,6 +521,7 @@ export default function Orders() {
                     <td className="px-3 py-2.5">
                       <div className="font-mono text-xs text-slate-300">{o.order_id}</div>
                       <div className="text-[11px] text-slate-500">{fDate(o.bought_at)}</div>
+                      <RefundBadge order={o} isVatPayer={isVatPayer} />
                     </td>
                     <td className="px-3 py-2.5 text-slate-300">
                       <div className="flex items-center gap-1.5 text-xs">
@@ -531,7 +542,7 @@ export default function Orders() {
                     <td className="px-3 py-2.5 text-right tabular-nums text-orange-400/80" title={vatMoney(o.smart_cost, { isVatPayer }).title}>
                       {vatMoney(o.smart_cost, { net: (o as any).smart_cost_net, isVatPayer, sign: 'minus' }).text}
                     </td>
-                    <td className={`px-3 py-2.5 text-right tabular-nums font-semibold ${profitClass(o.profit_net)}`}>{o.profit_net == null ? 'brak kosztu' : pln(o.profit_net)}</td>
+                    <td title={o.refund ? (o.profit_net == null ? 'Zysk po zwrocie – brak kosztu zakupu lub zablokowany sejf' : 'Zysk po zwrocie') : undefined} className={`px-3 py-2.5 text-right tabular-nums font-semibold ${profitClass(o.profit_net)}`}>{o.profit_net == null ? (o.refund ? '–' : 'brak kosztu') : pln(o.profit_net)}</td>
                     <td className={`px-3 py-2.5 text-right tabular-nums ${profitClass(o.profit_net)}`}>
                       {o.profit_net === null ? 'brak kosztu' : o.margin_pct !== null ? `${f(o.margin_pct, 1)}%` : '–'}
                     </td>

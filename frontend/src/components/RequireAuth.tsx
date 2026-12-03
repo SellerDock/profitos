@@ -1,6 +1,7 @@
 import { Navigate, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { useAuth } from '../context/AuthContext'
+import { OPERATOR_LOGIN_PATH } from '../config/operatorLogin'
 
 export function FullScreenSpinner() {
   return (
@@ -23,7 +24,7 @@ export function RequireAuth({
 }) {
   const { user, loading } = useAuth()
   const location = useLocation()
-  const fallbackLoginPath = loginPath || (operator ? '/admiiii123' : '/login')
+  const fallbackLoginPath = loginPath || (operator ? OPERATOR_LOGIN_PATH : '/login')
 
   if (loading) return <FullScreenSpinner />
   if (!user) {

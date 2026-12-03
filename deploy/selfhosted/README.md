@@ -10,6 +10,12 @@ Wszystkie poniższe polecenia uruchamiaj w katalogu `deploy/selfhosted`.
 4. Uruchom: `docker compose up -d --build`.
 5. Załóż konto administratora: `docker compose exec apos-backend python -m scripts.setup --company "Nazwa firmy" --email admin@example.com`. Skrypt poprosi o hasło.
 
+Zmienna `VITE_OPERATOR_LOGIN_PATH` ustawia ścieżkę logowania operatora podczas budowania frontendu – domyślnie `/operator-login`; warto ustawić własną, trudną do zgadnięcia ścieżkę.
+
+## Zaufane proxy
+
+Backend rozpoznaje adres klienta na podstawie nagłówków proxy tylko od zaufanych adresów. Domyślne `TRUSTED_PROXIES` obejmuje localhost i prywatne sieci Docker: `127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`. Dostosuj listę CIDR do rzeczywistej sieci proxy; ufanie sieciom dostępnym dla klientów umożliwia fałszowanie adresu IP. Ustaw zmienną w środowisku backendu i zrestartuj usługę. Nieprawidłowy CIDR blokuje start. Jeśli backend jest dostępny bezpośrednio przez localhost, uruchom Uvicorn z `--no-proxy-headers`, aby serwer nie zmieniał adresu peera przed sprawdzeniem przez aplikację.
+
 ## Lokalna instalacja HTTP
 
 Skopiuj `.env.example` do `.env`, uzupełnij wymagane sekrety i ustaw:

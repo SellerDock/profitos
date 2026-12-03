@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pyotp
 import pytest
@@ -75,14 +75,14 @@ def _create_operator_session(app_client, db, email: str = "rodo-operator@example
         is_operator=True,
         is_active=True,
         totp_secret=pyotp.random_base32(),
-        totp_enrolled_at=datetime.utcnow(),
+        totp_enrolled_at=datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.add(operator)
     db.flush()
     session = UserSession(
         id=f"rodo-operator-session-{operator.id}",
         user_id=operator.id,
-        expires_at=datetime.utcnow() + timedelta(days=1),
+        expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1),
     )
     db.add(session)
     db.commit()
@@ -109,12 +109,12 @@ def _create_tenant_user_session(
         is_operator=False,
         is_active=True,
         totp_secret=totp_secret,
-        totp_enrolled_at=datetime.utcnow() if totp_secret else None,
-        privacy_accepted_at=datetime.utcnow(),
+        totp_enrolled_at=datetime.now(timezone.utc).replace(tzinfo=None) if totp_secret else None,
+        privacy_accepted_at=datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.add(user)
     db.flush()
-    db.add(UserSession(id=f"rodo-user-session-{user.id}", user_id=user.id, expires_at=datetime.utcnow() + timedelta(days=1)))
+    db.add(UserSession(id=f"rodo-user-session-{user.id}", user_id=user.id, expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)))
     db.commit()
     app_client.cookies.set("apos_session", f"rodo-user-session-{user.id}")
     return tenant, user
@@ -203,12 +203,12 @@ def _seed_tenant_operational_rows(db, operator: User, slug: str = "rodo-hard-del
         tenant_id=tenant.id,
         is_operator=False,
         is_active=True,
-        privacy_accepted_at=datetime.utcnow(),
+        privacy_accepted_at=datetime.now(timezone.utc).replace(tzinfo=None),
     )
     db.add(user)
     db.flush()
-    db.add(UserSession(id="rodo-hard-delete-session", user_id=user.id, expires_at=datetime.utcnow() + timedelta(days=1)))
-    waitlist = WaitlistEntry(email="rodo-hard-delete@example.com", privacy_accepted_at=datetime.utcnow())
+    db.add(UserSession(id="rodo-hard-delete-session", user_id=user.id, expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)))
+    waitlist = WaitlistEntry(email="rodo-hard-delete@example.com", privacy_accepted_at=datetime.now(timezone.utc).replace(tzinfo=None))
     db.add(waitlist)
     db.flush()
     db.add(ActivationToken(
@@ -217,7 +217,7 @@ def _seed_tenant_operational_rows(db, operator: User, slug: str = "rodo-hard-del
         tenant_id=tenant.id,
         email=waitlist.email,
         created_by_user_id=operator.id,
-        expires_at=datetime.utcnow() + timedelta(days=1),
+        expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1),
     ))
     account_id = db.execute(text("""
         INSERT INTO accounts (tenant_id, name, allegro_client_id, allegro_client_secret, color)

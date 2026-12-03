@@ -36,6 +36,14 @@ ACCOUNT_ALREADY_LINKED = (
 )
 
 
+def _billing_tax_percentage(value) -> Decimal | None:
+    try:
+        rate = Decimal(str(value).replace(",", "."))
+        return rate if rate.is_finite() and Decimal("0") <= rate <= Decimal("100") else None
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
 class AllegroService:
     def __init__(self, db: Session):
         self.db = db
@@ -280,6 +288,8 @@ class AllegroService:
             offer = e.get("offer") or {}
             order = e.get("order") or {}
             type_obj = e.get("type") or {}
+            tax = e.get("tax") if isinstance(e.get("tax"), dict) else {}
+            annotation = tax.get("annotation")
             shipping_is_smart, shipping_order_is_smart = _extract_billing_shipping_flags(e)
             ads_service_date = _extract_ads_service_date(e)
             rows.append({
@@ -288,6 +298,8 @@ class AllegroService:
                 "order_id": order.get("id"),
                 "type": type_obj.get("id"),
                 "amount": value.get("amount", "0"),
+                "tax_percentage": _billing_tax_percentage(tax.get("percentage")),
+                "tax_annotation": annotation[:32] if isinstance(annotation, str) else None,
                 "currency": value.get("currency", "PLN"),
                 "occurred_at": e.get("occurredAt"),
                 "ads_service_date": ads_service_date.isoformat() if ads_service_date else None,

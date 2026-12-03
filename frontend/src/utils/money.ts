@@ -110,8 +110,13 @@ export function vatMoney(gross: MoneyInput, opts?: VatMoneyOpts): VatMoneyResult
   const zeroText = zeroMode === 'zero' ? `0,00 ${suffix}` : '–'
   let text = zeroText
   if (visibleValue !== 0) {
-    const body = `${f(visibleValue)} ${suffix}`
-    text = sign === 'plus' ? `+${body}` : sign === 'minus' ? `-${body}` : body
+    // A signed value never shows two signs: a negative cost (credit) reads '+',
+    // a negative gain (loss) reads '-'.
+    if (sign === 'plain') text = `${f(visibleValue)} ${suffix}`
+    else {
+      const positive = (sign === 'plus') === (visibleValue > 0)
+      text = `${positive ? '+' : '-'}${f(Math.abs(visibleValue))} ${suffix}`
+    }
   }
   const title = opts?.isVatPayer && grossValue !== 0 ? `Brutto: ${f(grossValue)} ${suffix}` : undefined
   return { text, title, value: visibleValue }

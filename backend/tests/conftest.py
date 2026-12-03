@@ -1,5 +1,5 @@
 import os
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Iterator
 
@@ -231,7 +231,7 @@ def seeded_db() -> Iterator[dict]:
     )
     db.add(encrypted_cost)
 
-    now = datetime.utcnow().replace(microsecond=0)
+    now = datetime.now(timezone.utc).replace(tzinfo=None).replace(microsecond=0)
     offers = [
         OfferCache(
             tenant_id=1,

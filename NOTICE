@@ -1,0 +1,46 @@
+ProfitOS
+Copyright (c) Wojciech Skarbek.
+Licensed under AGPL-3.0-or-later; see LICENSE. For trademark terms, see
+TRADEMARKS.md.
+
+Third-party components
+
+Backend (versions as specified in backend/requirements.txt):
+- fastapi | 0.115.5 | MIT | https://github.com/fastapi/fastapi
+- uvicorn[standard] | 0.32.1 | BSD-3-Clause | https://www.uvicorn.org/
+- sqlalchemy | 2.0.36 | MIT | https://www.sqlalchemy.org/
+- alembic | 1.14.0 | MIT | https://alembic.sqlalchemy.org/
+- psycopg2-binary | 2.9.10 | LGPL-3.0-or-later, with OpenSSL linking exception | https://www.psycopg.org/
+- pydantic | 2.10.3 | MIT | https://github.com/pydantic/pydantic
+- pydantic-settings | 2.6.1 | MIT | https://github.com/pydantic/pydantic-settings
+- python-dotenv | 1.0.1 | BSD-3-Clause | https://github.com/theskumar/python-dotenv
+- httpx | 0.28.0 | BSD-3-Clause | https://www.python-httpx.org/
+- python-multipart | 0.0.18 | Apache-2.0 | https://github.com/Kludex/python-multipart
+- apscheduler | 3.10.4 | MIT | https://github.com/agronholm/apscheduler
+- openpyxl | 3.1.5 | MIT | https://openpyxl.readthedocs.io/
+- pytest | 8.3.4 | MIT | https://docs.pytest.org/
+- argon2-cffi | 23.1.0 | MIT | https://github.com/hynek/argon2-cffi
+- pyotp | 2.9.0 | MIT | https://github.com/pyauth/pyotp
+- email-validator | 2.2.0 | Unlicense | https://github.com/JoshData/python-email-validator
+- segno | 1.6.1 | BSD-3-Clause | https://github.com/heuer/segno
+- cryptography | 50.0.1 | Apache-2.0 OR BSD-3-Clause | https://cryptography.io/
+
+Frontend (version ranges as specified in frontend/package.json):
+- @tanstack/react-query | ^5.62.7 | MIT | https://tanstack.com/query
+- axios | ^1.7.9 | MIT | https://axios-http.com/
+- clsx | ^2.1.1 | MIT | https://github.com/lukeed/clsx
+- lucide-react | ^0.468.0 | ISC | https://lucide.dev/
+- react | ^18.3.1 | MIT | https://react.dev/
+- react-dom | ^18.3.1 | MIT | https://react.dev/
+- react-router-dom | ^6.28.0 | MIT | https://github.com/remix-run/react-router
+- tailwind-merge | ^2.5.5 | MIT | https://github.com/dcastil/tailwind-merge
+
+The frontend image includes the profitos-crypto v1.0.0 bundle from
+https://github.com/SellerDock/profitos-crypto. Consult that project for its
+license and notices.
+
+The frontend requests Inter, JetBrains Mono and Fraunces through Google Fonts.
+When configured, the application can also load Google Analytics/Google tag and
+Ahrefs analytics scripts. These are external services and assets.
+
+Full license texts are available in the respective dependency packages.

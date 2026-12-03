@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from app.core.tenant import TenantScope, get_scope
 from app.services.cost_history import pick_history_entry
-from app.services.dashboard_engine import WARSAW
+from app.services.dashboard_engine import WARSAW, _RETURN_APPROVED_IN, _RETURN_PENDING_IN, _RETURN_REJECTED_IN
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
@@ -146,6 +146,67 @@ def recent_orders(
 
     if not items:
         return []
+
+    # Aggregate all returns and settled payment refunds for the selected orders once.
+    refund_rows = scope.db.execute(text(f"""
+        WITH selected AS (
+            SELECT o.*, COALESCE(sm.vat_rate, o.vat_rate, 23) AS effective_vat
+            FROM orders_raw o
+            LEFT JOIN sku_masters sm ON sm.sku_key = o.sku AND sm.tenant_id = :tenant_id
+            WHERE o.tenant_id = :tenant_id AND o.order_id = ANY(:ids)
+        ), return_status AS (
+            SELECT cr.order_id, MAX(CASE WHEN cr.status IN {_RETURN_APPROVED_IN} THEN 3
+                WHEN cr.status IN {_RETURN_PENDING_IN} THEN 2
+                WHEN cr.status IN {_RETURN_REJECTED_IN} THEN 1 ELSE 0 END) AS rank
+            FROM customer_returns_raw cr WHERE cr.tenant_id = :tenant_id AND cr.order_id = ANY(:ids)
+            GROUP BY cr.order_id
+        ), returned AS (
+            SELECT cr.order_id, cri.offer_id, SUM(cri.quantity) AS units
+            FROM customer_returns_raw cr JOIN customer_return_items_raw cri
+              ON cri.customer_return_id = cr.customer_return_id AND cri.tenant_id = :tenant_id
+            WHERE cr.tenant_id = :tenant_id AND cr.order_id = ANY(:ids) AND cr.status IN {_RETURN_APPROVED_IN}
+            GROUP BY cr.order_id, cri.offer_id
+        ), refund_map AS (
+            SELECT pr.refund_id, COALESCE(pr.order_id, MIN(s.order_id)) AS order_id,
+                   pr.total_amount, pr.delivery_amount, pr.created_at
+            FROM payment_refunds_raw pr
+            LEFT JOIN payment_refund_line_items_raw pri ON pri.refund_id = pr.refund_id AND pri.tenant_id = :tenant_id
+            LEFT JOIN selected s ON s.line_item_id = pri.line_item_id
+            WHERE pr.tenant_id = :tenant_id AND pr.status IN ('SUCCESS', 'PARTIAL')
+            GROUP BY pr.refund_id, pr.order_id, pr.total_amount, pr.delivery_amount, pr.created_at
+        ), refund_totals AS (
+            SELECT order_id, SUM(total_amount) AS total, SUM(COALESCE(delivery_amount, 0)) AS delivery,
+                   MAX(created_at) AS refunded_at
+            FROM refund_map WHERE order_id = ANY(:ids) GROUP BY order_id
+        ), refund_lines AS (
+            SELECT s.line_item_id, SUM(CASE WHEN pri.refund_type = 'QUANTITY' THEN COALESCE(pri.quantity, 0) ELSE 0 END) AS units,
+                SUM((CASE WHEN pri.refund_type = 'QUANTITY' THEN COALESCE(pri.quantity, 0) * s.unit_price
+                     ELSE COALESCE(pri.value_amount, 0) END) / (1 + s.effective_vat / 100.0)) AS net
+            FROM selected s JOIN payment_refund_line_items_raw pri ON pri.line_item_id = s.line_item_id AND pri.tenant_id = :tenant_id
+            JOIN refund_map rm ON rm.refund_id = pri.refund_id AND rm.order_id = s.order_id
+            GROUP BY s.line_item_id
+        )
+        SELECT s.order_id, s.line_item_id, s.quantity, s.offer_id, s.unit_price, s.delivery_amount,
+               rs.rank, r.units AS returned, rl.units AS refunded, rl.net,
+               rt.total, rt.delivery, rt.refunded_at
+        FROM selected s LEFT JOIN return_status rs ON rs.order_id = s.order_id
+        LEFT JOIN returned r ON r.order_id = s.order_id AND r.offer_id = s.offer_id
+        LEFT JOIN refund_lines rl ON rl.line_item_id = s.line_item_id
+        LEFT JOIN refund_totals rt ON rt.order_id = s.order_id
+        ORDER BY s.order_id, s.line_item_id
+    """), {"ids": list(order_ids), "tenant_id": scope.tenant_id}).fetchall()
+    refund_data: dict[str, dict] = {}
+    for row in refund_rows:
+        data = refund_data.setdefault(row.order_id, {"rank": row.rank or 0, "total": row.total,
+            "delivery": row.delivery, "refunded_at": row.refunded_at, "net": Decimal("0"),
+            "order_total": Decimal("0"), "order_delivery": Decimal("0"), "lines": {}, "allocated": {}})
+        prior = data["allocated"].get(row.offer_id, 0)
+        returned = min(row.quantity, max(0, (row.returned or 0) - prior))
+        data["allocated"][row.offer_id] = prior + returned
+        data["lines"][row.line_item_id] = (returned, min(row.quantity, max(0, row.refunded or 0)))
+        data["net"] += _d(row.net)
+        data["order_total"] += _d(row.unit_price) * row.quantity
+        data["order_delivery"] = max(data["order_delivery"], _d(row.delivery_amount))
 
     # ── 2a. Encrypted cost history valid on each line's sale date ─────────────
     history_by_sku: dict[int, list] = defaultdict(list)
@@ -300,6 +361,7 @@ def recent_orders(
                 "account_id": it.account_id,
                 "account_name": it.account_name,
                 "items": [],
+                "return_status": {3: "approved", 2: "pending", 1: "rejected"}.get(refund_data[oid]["rank"]),
                 "revenue_net": Decimal("0"),
             }
         revenue = _d(it.unit_price) * it.quantity
@@ -314,6 +376,8 @@ def recent_orders(
         historical_cost, historical_source = _historical_cost(it)
         orders_map[oid]["items"].append({
             "line_item_id": it.line_item_id,
+            "returned_units": refund_data[oid]["lines"][it.line_item_id][0],
+            "refunded_units": refund_data[oid]["lines"][it.line_item_id][1],
             "sku": it.sku,
             "sku_id": it.sku_id,
             "sku_name": it.sku_name or it.sku,
@@ -387,8 +451,18 @@ def recent_orders(
         # For the order, "costs_total" = absolute cost to Allegro = -costs_net
         costs_total = -costs_net
 
+        rd = refund_data[oid]
+        refund = None
+        if rd["total"] is not None:
+            total, delivery = _d(rd["total"]), _d(rd["delivery"])
+            kind = "return" if rd["rank"] == 3 else (
+                "cancel" if total >= rd["order_total"] + rd["order_delivery"] - Decimal("0.01") else "partial")
+            refund = {"total_gross": str(total), "delivery_gross": str(delivery),
+                "goods_gross": str(max(Decimal("0"), total - delivery)), "goods_net": str(rd["net"]),
+                "refunded_at": rd["refunded_at"].isoformat() if rd["refunded_at"] else None, "kind": kind}
         result.append({
             **o,
+            "refund": refund,
             "revenue":       str(revenue),
             "revenue_net":   str(o["revenue_net"]),
             "cogs":          None,

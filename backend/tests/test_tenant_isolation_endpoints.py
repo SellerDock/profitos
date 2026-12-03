@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
 
@@ -181,7 +181,7 @@ def two_tenants(db_session):
         .one()
     )
 
-    now = datetime.utcnow().replace(microsecond=0)
+    now = datetime.now(timezone.utc).replace(tzinfo=None).replace(microsecond=0)
     t1_order_ids: set[str] = set()
     t2_order_ids: set[str] = set()
     t1_revenue = Decimal("0")

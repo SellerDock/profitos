@@ -28,6 +28,7 @@ import { AuthProvider, useAuth } from './context/AuthContext'
 import { FinancialVaultProvider } from './context/FinancialVaultContext'
 import { FullScreenSpinner } from './components/RequireAuth'
 import { isAppHost } from './config/brand'
+import { OPERATOR_LOGIN_PATH } from './config/operatorLogin'
 import { CookieNotice } from './components/CookieNotice'
 import { useDeploymentMode } from './context/DeploymentContext'
 import { isDeploymentRouteVisible } from './utils/deploymentRoutes'
@@ -44,7 +45,7 @@ function ProtectedApp() {
 
 function OperatorApp() {
   return (
-    <RequireAuth operator loginPath="/admiiii123">
+    <RequireAuth operator loginPath={OPERATOR_LOGIN_PATH}>
       <FinancialVaultProvider>
         <Layout />
       </FinancialVaultProvider>
@@ -90,7 +91,7 @@ export default function App() {
         <Route index element={mode === 'selfhosted' ? <Navigate to="/dashboard" replace /> : <Home />} />
         <Route path="register" element={<Waitlist />} />
         <Route path="login" element={<Login />} />
-        <Route path="admiiii123" element={<Login mode="operator" />} />
+        <Route path={OPERATOR_LOGIN_PATH.slice(1)} element={<Login mode="operator" />} />
         <Route path="activate" element={<Activate />} />
         <Route path="security" element={<SecurityPage />} />
         <Route path="privacy" element={<Privacy />} />

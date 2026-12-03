@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import threading
 
 import pyotp
@@ -42,7 +42,7 @@ def _seed_device_session(
     created_at: datetime | None = None,
 ) -> tuple[str, DeviceSession]:
     raw_token = new_session_token()
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     device_session = DeviceSession(
         user_id=user.id,
         tenant_id=user.tenant_id,
@@ -85,7 +85,7 @@ def device_users(db_session):
             is_operator=False,
             is_active=True,
             totp_secret=secret,
-            totp_enrolled_at=datetime.utcnow() if secret else None,
+            totp_enrolled_at=datetime.now(timezone.utc).replace(tzinfo=None) if secret else None,
         )
         db_session.add(user)
         db_session.flush()
@@ -160,7 +160,7 @@ def test_reuse_of_rotated_token_revokes_entire_family(app_client, device_users, 
     # revoke the whole family.
     db_session.expire_all()
     old = db_session.get(DeviceSession, seeded.id)
-    old.rotated_at = datetime.utcnow() - ROTATION_GRACE_PERIOD - timedelta(seconds=60)
+    old.rotated_at = datetime.now(timezone.utc).replace(tzinfo=None) - ROTATION_GRACE_PERIOD - timedelta(seconds=60)
     db_session.commit()
 
     app_client.cookies.set("apos_refresh", raw_token)
@@ -229,7 +229,7 @@ def test_concurrent_rotation_one_wins_and_family_survives(device_users, db_sessi
 @pytest.mark.contract
 def test_absolute_cap_expired_returns_401(app_client, device_users, db_session):
     user = device_users["a"]
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     raw_token, _seeded = _seed_device_session(
         db_session,
         user=user,
@@ -245,7 +245,7 @@ def test_absolute_cap_expired_returns_401(app_client, device_users, db_session):
 @pytest.mark.contract
 def test_sliding_expiry_expired_returns_401(app_client, device_users, db_session):
     user = device_users["a"]
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     raw_token, _seeded = _seed_device_session(
         db_session,
         user=user,
@@ -351,7 +351,7 @@ def test_list_devices_hides_token_hash_and_is_isolated_per_user(app_client, devi
     user_a = device_users["a"]
     user_b = device_users["b"]
     session_token = "device-list-session"
-    db_session.add(UserSession(id=session_token, user_id=user_a.id, expires_at=datetime.utcnow() + timedelta(days=1)))
+    db_session.add(UserSession(id=session_token, user_id=user_a.id, expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)))
     _seed_device_session(db_session, user=user_a, family_id="fam-a")
     _seed_device_session(db_session, user=user_b, family_id="fam-b")
     db_session.commit()
@@ -379,7 +379,7 @@ def test_list_devices_hides_token_hash_and_is_isolated_per_user(app_client, devi
 def test_list_devices_shows_one_row_per_family_not_per_rotation(app_client, device_users, db_session):
     user = device_users["a"]
     session_token = "device-list-rotation-session"
-    db_session.add(UserSession(id=session_token, user_id=user.id, expires_at=datetime.utcnow() + timedelta(days=1)))
+    db_session.add(UserSession(id=session_token, user_id=user.id, expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)))
     db_session.commit()
     app_client.cookies.set("apos_session", session_token)
 
@@ -398,7 +398,7 @@ def test_list_devices_shows_one_row_per_family_not_per_rotation(app_client, devi
 def test_delete_device_revokes_family_and_dependent_refresh(app_client, device_users, db_session):
     user = device_users["a"]
     session_token = "device-delete-session"
-    db_session.add(UserSession(id=session_token, user_id=user.id, expires_at=datetime.utcnow() + timedelta(days=1)))
+    db_session.add(UserSession(id=session_token, user_id=user.id, expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)))
     raw_token, seeded = _seed_device_session(db_session, user=user)
     db_session.commit()
     app_client.cookies.set("apos_session", session_token)
@@ -423,7 +423,7 @@ def test_delete_device_for_other_user_returns_404(app_client, device_users, db_s
     _raw_token_b, seeded_b = _seed_device_session(db_session, user=user_b)
 
     session_token = "device-delete-other-session"
-    db_session.add(UserSession(id=session_token, user_id=user_a.id, expires_at=datetime.utcnow() + timedelta(days=1)))
+    db_session.add(UserSession(id=session_token, user_id=user_a.id, expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)))
     db_session.commit()
     app_client.cookies.set("apos_session", session_token)
 
@@ -438,7 +438,7 @@ def test_delete_device_for_other_user_returns_404(app_client, device_users, db_s
 def test_device_logout_revokes_family_and_clears_cookies(app_client, device_users, db_session):
     user = device_users["a"]
     session_token = "device-logout-session"
-    db_session.add(UserSession(id=session_token, user_id=user.id, expires_at=datetime.utcnow() + timedelta(days=1)))
+    db_session.add(UserSession(id=session_token, user_id=user.id, expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)))
     raw_token, seeded = _seed_device_session(db_session, user=user)
     db_session.commit()
     app_client.cookies.set("apos_session", session_token)
@@ -500,7 +500,7 @@ def test_reset_revokes_all_sessions(device_users, db_session, script):
 
     user = device_users["a"]
     _, device = _seed_device_session(db_session, user=user)
-    session = UserSession(id=new_session_token(), user_id=user.id, expires_at=datetime.utcnow() + timedelta(days=1))
+    session = UserSession(id=new_session_token(), user_id=user.id, expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1))
     db_session.add(session)
     db_session.commit()
     if script == "reset_password":

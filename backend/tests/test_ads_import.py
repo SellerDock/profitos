@@ -11,7 +11,7 @@ test_unmatched_offer_logged       — offer_id not in offers_cache still imports
 """
 import io
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import openpyxl
@@ -476,7 +476,7 @@ def test_dashboard_uses_imported_when_available(db: Session):
         "roas": Decimal("10.00"),
         "units_sold_via_ad": 2,
         "sales_value": Decimal("50.00"),
-        "imported_at": datetime.utcnow(),
+        "imported_at": datetime.now(timezone.utc).replace(tzinfo=None),
         "imported_filename": "test_dash.csv",
     }])
     stmt = stmt.on_conflict_do_update(
@@ -534,7 +534,7 @@ def test_dashboard_splits_imported_ads_and_nsp_adjustment(db: Session):
         "roas": Decimal("10.00"),
         "units_sold_via_ad": 2,
         "sales_value": Decimal("50.00"),
-        "imported_at": datetime.utcnow(),
+        "imported_at": datetime.now(timezone.utc).replace(tzinfo=None),
         "imported_filename": "test_dash.csv",
     }])
     stmt = stmt.on_conflict_do_update(

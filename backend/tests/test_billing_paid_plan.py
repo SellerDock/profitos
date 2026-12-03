@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
@@ -32,7 +32,7 @@ def paid_plan_fixture(app_client, seeded_db):
         slug="paid-plan-tenant",
         is_active=True,
         billing_scheme="legacy_trial",
-        created_at=datetime.utcnow() - timedelta(days=31),
+        created_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=31),
     )
     db.add(tenant)
     db.flush()
@@ -44,7 +44,7 @@ def paid_plan_fixture(app_client, seeded_db):
     )
     db.add(user)
     db.flush()
-    session = UserSession(id="paid-plan-session", user_id=user.id, expires_at=datetime.utcnow() + timedelta(days=1))
+    session = UserSession(id="paid-plan-session", user_id=user.id, expires_at=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1))
     db.add(session)
     db.commit()
     app_client.cookies.set("apos_session", session.id)

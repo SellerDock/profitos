@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import text
@@ -58,7 +58,7 @@ def _seed(db):
     db.add_all([sku_a, sku_b])
     db.flush()
 
-    now = datetime.utcnow().replace(microsecond=0)
+    now = datetime.now(timezone.utc).replace(tzinfo=None).replace(microsecond=0)
     db.add_all([
         OfferCache(
             tenant_id=1,

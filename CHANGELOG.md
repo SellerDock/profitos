@@ -2,6 +2,32 @@
 
 Format opiera się na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
+## [1.5.0] – 2026-12-03
+
+### Poprawiono (audyt obliczeń zysku z 13.11.2026, #6 i #7)
+
+- Tryb netto liczy VAT opłat Allegro ze stawki zapisanej przy każdym wpisie billingu (pole `tax` z Allegro), a nie zawsze 23%. Wpis z adnotacją bez stawki (np. zwolnienie) ma 0%, wpis bez danych o stawce – 23% jak dotąd. Wymaga migracji bazy; wpisy pobrane przed aktualizacją uzupełnią się przy kolejnej synchronizacji.
+- Dostawa liczona jest jako wynik: zapłata kupującego za dostawę minus opłaty Allegro za przesyłkę (przewoźnicy rozliczani przez Allegro poza Smart, w tym dostawy zagraniczne HB1/HB8). Wynik trafia do zysku konta jako osobna linia „Wynik na dostawie” i nie jest przypisywany do produktów. Zamówienia bez kosztu przesyłki w billingu nie są liczone.
+- Zapłata kupującego za dostawę jest pomniejszana o zwroty dostawy i liczona tylko dla zamówień opłaconych, tak jak przychód.
+- Kwoty ze znakiem nie mają już podwójnego znaku: uznanie w kolumnie kosztów pokazuje się jako „+1,75 zł” zamiast „--1,75 zł”.
+
+### Dodano
+
+- Status synchronizacji: dashboard ostrzega, gdy ostatnia udana synchronizacja jest starsza niż 3 godziny, zakończyła się błędem lub import jest wstrzymany. Strona importu pokazuje stan każdego konta.
+- Widok zamówień pokazuje zwrot pieniędzy (kwota, rodzaj: zwrot, anulowanie, częściowy) i zysk po zwrocie.
+- Plik NOTICE z listą komponentów zewnętrznych i ich licencji (#8).
+
+### Zmieniono
+
+- Ścieżka logowania operatora pochodzi z konfiguracji budowania (`VITE_OPERATOR_LOGIN_PATH`, domyślnie `/operator-login`) zamiast stałego adresu w kodzie. Instalacje, które korzystały z dotychczasowego adresu, ustawiają go w tej zmiennej.
+- Czytelniejsze oznaczenia stanu synchronizacji i zwrotów w jasnym motywie.
+- Testy nie zgłaszają już ostrzeżeń o przestarzałym `datetime.utcnow()`.
+
+### Bezpieczeństwo
+
+- Limity nieudanych logowań liczone osobno dla pary e-mail + IP, dla konta i dla adresu IP; nagłówek `X-Forwarded-For` honorowany tylko od zaufanych proxy (`TRUSTED_PROXIES`) (#2).
+- Wzorce mapowania SKU są sprawdzane przed użyciem: limit długości oraz odrzucanie konstrukcji grożących ReDoS (zagnieżdżone kwantyfikatory, odwołania wsteczne, lookaround) (#4).
+
 ## [1.4.0] – 2026-12-02
 
 ### Poprawiono (audyt obliczeń zysku z 13.11.2026, #1)

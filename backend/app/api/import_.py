@@ -1,11 +1,16 @@
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.tenant import TenantScope, get_scope
 from app.models.account import Account
 from app.models.raw_data import SyncLog
+from app.models.tenant import Tenant
+from app.services.billing_state import imports_allowed
 from app.services.import_service import ImportService
 
 router = APIRouter(prefix="/import", tags=["import"])
+SYNC_HEALTH_MAX_AGE = timedelta(hours=3)
 
 
 @router.post("/sync/{account_id}")
@@ -31,19 +36,44 @@ def get_sync_status(scope: TenantScope = Depends(get_scope)):
         .filter(Account.tenant_id == scope.tenant_id, Account.access_token.isnot(None))
         .all()
     )
+    tenant = scope.db.get(Tenant, scope.tenant_id)
+    paused = not tenant or not imports_allowed(scope.db, tenant)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     out = []
     for account in accounts:
         last = (
             scope.db.query(SyncLog)
             .filter(SyncLog.tenant_id == scope.tenant_id, SyncLog.account_id == account.id)
-            .order_by(SyncLog.synced_at.desc())
+            .order_by(SyncLog.synced_at.desc(), SyncLog.id.desc())
             .first()
         )
+        success = (
+            scope.db.query(SyncLog)
+            .filter(SyncLog.tenant_id == scope.tenant_id, SyncLog.account_id == account.id, SyncLog.error.is_(None))
+            .order_by(SyncLog.synced_at.desc(), SyncLog.id.desc())
+            .first()
+        )
+        current_error = last if last and last.error is not None and (not success or last.synced_at > success.synced_at) else None
+        if paused:
+            health = "paused"
+        elif not last:
+            health = "never"
+        elif current_error:
+            health = "error"
+        elif not success or now - success.synced_at > SYNC_HEALTH_MAX_AGE:
+            health = "stale"
+        else:
+            health = "ok"
         out.append({
             "account_id": account.id,
             "account_name": account.name,
             "color": account.color,
             "is_connected": True,
+            "last_success_at": success.synced_at.isoformat() if success else None,
+            "last_error_at": current_error.synced_at.isoformat() if current_error else None,
+            "last_error": current_error.error if current_error else None,
+            "health": health,
+            "imports_paused": paused,
             "last_sync": {
                 "synced_at": last.synced_at.isoformat() if last else None,
                 "days_fetched": last.days_fetched if last else None,

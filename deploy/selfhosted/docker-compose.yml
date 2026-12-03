@@ -50,6 +50,7 @@ services:
       context: ../../frontend
       args:
         VITE_API_BASE_URL: /api/v1
+        VITE_OPERATOR_LOGIN_PATH: ${VITE_OPERATOR_LOGIN_PATH:-/operator-login}
     networks: [profitos]
     depends_on:
       apos-backend:

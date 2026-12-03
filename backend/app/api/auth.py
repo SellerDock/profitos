@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth_dep import get_current_user
+from app.core.client_ip import client_ip
 from app.core.config import settings
 from app.core.deployment import require_hosted
 from app.core.database import SessionLocal, get_db
@@ -118,13 +119,6 @@ def _dummy_hash() -> str:
     if _DUMMY_HASH is None:
         _DUMMY_HASH = hash_password("dummy-password-for-constant-time-login")
     return _DUMMY_HASH
-
-
-def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",", 1)[0].strip()
-    return request.client.host if request.client else "unknown"
 
 
 def _token_hash(raw_token: str) -> str:
@@ -243,6 +237,14 @@ def _login_bucket_key(email: str, ip: str) -> str:
     return f"login:{email}:{ip}"
 
 
+def _login_limits(email: str, ip: str) -> list[tuple[str, int]]:
+    return [(_login_bucket_key(email, ip), 5), (f"login-email:{email}", 20), (f"login-ip:{ip}", 50)]
+
+
+def _login_lock_key(email: str) -> str:
+    return f"login-lock:{email}"
+
+
 def _waitlist_bucket_key(ip: str) -> str:
     return f"waitlist:{ip}"
 
@@ -298,14 +300,19 @@ def _login_rate_limited(bucket_key: str, limit: int, window: timedelta) -> bool:
         return count >= limit
 
 
-def _record_failed_login(bucket_key: str, limit: int, window: timedelta) -> bool:
-    """Record a failed attempt and report whether the limit is now reached."""
+def _record_failed_login(limits: list[tuple[str, int]], email: str, window: timedelta) -> bool:
+    """Record all failed-attempt buckets and persist account lock when needed."""
     with SessionLocal() as session:
-        _rl_insert(session, bucket_key)
-        count = _rl_count(session, bucket_key, window)
+        reached = []
+        for key, limit in limits:
+            _rl_insert(session, key)
+            reached.append(_rl_count(session, key, window) >= limit)
+        account_locked = reached[0] or reached[1]
+        if account_locked:
+            _rl_insert(session, _login_lock_key(email))
         _rl_sweep_stale(session)
         session.commit()
-        return count >= limit
+        return account_locked
 
 
 def _create_session(db: Session, user: User, request: Request) -> str:
@@ -315,14 +322,14 @@ def _create_session(db: Session, user: User, request: Request) -> str:
         user_id=user.id,
         expires_at=_now() + SESSION_TTL,
         user_agent=_user_agent(request),
-        ip=_client_ip(request),
+        ip=client_ip(request),
     )
     db.add(session)
     user.last_login_at = _now()
     user.failed_login_attempts = 0
     user.locked_until = None
     db.commit()
-    logger.info("auth session_created email=%s ip=%s", user.email, _client_ip(request))
+    logger.info("auth session_created email=%s ip=%s", user.email, client_ip(request))
     return token
 
 
@@ -414,19 +421,17 @@ def render_provisioning_qr(uri: str) -> str:
 @router.post("/login")
 def login(data: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     email = data.email.lower()
-    ip = _client_ip(request)
+    ip = client_ip(request)
     user = db.query(User).filter(User.email == email).first()
 
     if user and user.locked_until and user.locked_until > _now():
         logger.warning("auth login_locked email=%s ip=%s until=%s", email, ip, user.locked_until)
         raise HTTPException(429, "Too many login attempts", headers={"Retry-After": "900"})
 
-    bucket_key = _login_bucket_key(email, ip)
+    limits = _login_limits(email, ip)
     login_window = timedelta(minutes=15)
-    if _login_rate_limited(bucket_key, 5, login_window):
-        if user:
-            user.locked_until = _now() + login_window
-            db.commit()
+    if (_login_rate_limited(_login_lock_key(email), 1, login_window)
+            or any(_login_rate_limited(key, limit, login_window) for key, limit in limits)):
         logger.warning("auth login_rate_limited email=%s ip=%s", email, ip)
         raise HTTPException(429, "Too many login attempts", headers={"Retry-After": "900"})
 
@@ -434,11 +439,11 @@ def login(data: LoginRequest, request: Request, response: Response, db: Session 
     if not user or not user.is_active or not password_ok:
         if user:
             user.failed_login_attempts += 1
-            if _record_failed_login(bucket_key, 5, login_window):
+            if _record_failed_login(limits, email, login_window):
                 user.locked_until = _now() + login_window
             db.commit()
         else:
-            _record_failed_login(bucket_key, 5, login_window)
+            _record_failed_login(limits, email, login_window)
         logger.warning("auth login_fail email=%s ip=%s reason=credentials", email, ip)
         raise HTTPException(401, "Invalid credentials")
 
@@ -478,7 +483,7 @@ def login(data: LoginRequest, request: Request, response: Response, db: Session 
             return {"status": "totp_required"}
         if not pyotp.TOTP(user.totp_secret).verify(data.totp, valid_window=1):
             user.failed_login_attempts += 1
-            if _record_failed_login(bucket_key, 5, login_window):
+            if _record_failed_login(limits, email, login_window):
                 user.locked_until = _now() + login_window
             db.commit()
             logger.warning("auth login_fail email=%s ip=%s reason=totp", email, ip)
@@ -488,7 +493,7 @@ def login(data: LoginRequest, request: Request, response: Response, db: Session 
             return {"status": "totp_required"}
         if not pyotp.TOTP(user.totp_secret).verify(data.totp, valid_window=1):
             user.failed_login_attempts += 1
-            if _record_failed_login(bucket_key, 5, login_window):
+            if _record_failed_login(limits, email, login_window):
                 user.locked_until = _now() + login_window
             db.commit()
             logger.warning("auth login_fail email=%s ip=%s reason=totp", email, ip)
@@ -531,7 +536,7 @@ def refresh(
     x_refresh_token: str | None = Header(default=None, alias="X-Refresh-Token"),
     db: Session = Depends(get_db),
 ):
-    ip = _client_ip(request)
+    ip = client_ip(request)
     if _rate_limited(_refresh_bucket_key(ip), 20, timedelta(minutes=15)):
         logger.warning("auth refresh_rate_limited ip=%s", ip)
         raise HTTPException(429, "Too many refresh attempts", headers={"Retry-After": "900"})
@@ -592,7 +597,7 @@ def enroll_totp(
     _set_session_cookie(response, token)
     _clear_cookie(response, ENROLL_COOKIE)
     _enrollments.pop(apos_totp_enroll or "", None)
-    logger.info("auth totp_enrolled email=%s ip=%s", user.email, _client_ip(request))
+    logger.info("auth totp_enrolled email=%s ip=%s", user.email, client_ip(request))
     return {
         "status": "ok",
         "user": {
@@ -801,13 +806,13 @@ def activate_account(data: ActivateRequest, request: Request, response: Response
     db.flush()
     token = _create_session(db, user, request)
     _set_session_cookie(response, token)
-    logger.info("auth activation_success email=%s ip=%s", user.email, _client_ip(request))
+    logger.info("auth activation_success email=%s ip=%s", user.email, client_ip(request))
     return {"status": "ok"}
 
 
 @router.post("/waitlist", dependencies=[Depends(require_hosted)])
 def waitlist(data: WaitlistRequest, request: Request, response: Response, db: Session = Depends(get_db)):
-    ip = _client_ip(request)
+    ip = client_ip(request)
     if not data.privacy_accepted:
         raise HTTPException(422, "Privacy policy acceptance required")
     if data.website:
