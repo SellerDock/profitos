@@ -718,9 +718,10 @@ class DashboardEngine:
                     COALESCE(sm.vat_rate, o.vat_rate, 23) AS vat_rate
                 FROM orders_raw o
                 LEFT JOIN sku_masters sm ON sm.sku_key = trim(o.sku) AND sm.tenant_id = :tenant_id
-                WHERE o.bought_at BETWEEN :df AND :dt
+                WHERE o.bought_at >= :df AND o.bought_at < :dt
                   AND o.tenant_id = :tenant_id
                   AND o.status = 'READY_FOR_PROCESSING'
+                  AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
                   AND (o.currency = :currency OR o.currency IS NULL)
                   {acct_filter}
                   {search_sku_filter}
@@ -994,6 +995,7 @@ class DashboardEngine:
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
                       AND status = 'READY_FOR_PROCESSING'
+                      AND fulfillment_status IS DISTINCT FROM 'CANCELLED'
                     GROUP BY order_id
                 ),
                 delivery_refunds AS (
@@ -1283,9 +1285,10 @@ class DashboardEngine:
         total_rev_sql = text(f"""
             SELECT COALESCE(SUM(o.unit_price * o.quantity), 0) AS total
             FROM orders_raw o
-            WHERE o.bought_at BETWEEN :df AND :dt
+            WHERE o.bought_at >= :df AND o.bought_at < :dt
               AND o.tenant_id = :tenant_id
               AND o.status = 'READY_FOR_PROCESSING'
+              AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
               AND (o.currency = :currency OR o.currency IS NULL)
               {acct_filter}
         """)
@@ -1440,9 +1443,10 @@ class DashboardEngine:
                     MAX(COALESCE(o.vat_rate, 23))    AS order_vat_rate,
                     (ARRAY_AGG(o.unit_price ORDER BY o.bought_at DESC NULLS LAST, o.id DESC))[1] AS last_sell_price
                 FROM orders_raw o
-                WHERE o.bought_at BETWEEN :df AND :dt
+                WHERE o.bought_at >= :df AND o.bought_at < :dt
                   AND o.tenant_id = :tenant_id
                   AND o.status = 'READY_FOR_PROCESSING'
+                  AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
                   AND o.sku IS NOT NULL
                   AND trim(o.sku) <> ''
                   AND (o.currency = :currency OR o.currency IS NULL)
@@ -1583,6 +1587,7 @@ class DashboardEngine:
                             FROM orders_raw o
                             WHERE o.tenant_id = :tenant_id
                               AND o.status = 'READY_FOR_PROCESSING'
+                              AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
                               AND o.sku IS NOT NULL
                               AND trim(o.sku) = sm.sku_key
                               AND (o.currency = :currency OR o.currency IS NULL)
@@ -1807,9 +1812,10 @@ class DashboardEngine:
                            FROM orders_raw o
                            WHERE o.tenant_id = :tenant_id
                              AND o.status = 'READY_FOR_PROCESSING'
+                             AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
                              AND o.sku IS NOT NULL
                              AND trim(o.sku) = sm.sku_key
-                             AND o.bought_at BETWEEN :df AND :dt
+                             AND o.bought_at >= :df AND o.bought_at < :dt
                              AND (o.currency = :currency OR o.currency IS NULL)
                              {acct_filter}
                            ORDER BY o.bought_at DESC NULLS LAST, o.id DESC
@@ -1876,9 +1882,10 @@ class DashboardEngine:
                 COALESCE(SUM(o.unit_price * o.quantity), 0) AS revenue,
                 COALESCE(SUM(o.quantity), 0)                AS units
             FROM orders_raw o
-            WHERE o.bought_at BETWEEN :df AND :dt
+            WHERE o.bought_at >= :df AND o.bought_at < :dt
               AND o.tenant_id = :tenant_id
               AND o.status = 'READY_FOR_PROCESSING'
+              AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
               AND (o.currency = :currency OR o.currency IS NULL)
               AND trim(o.sku) = :sku
               {acct_filter}
@@ -1923,9 +1930,10 @@ class DashboardEngine:
         total_rev_sql = text(f"""
             SELECT COALESCE(SUM(o.unit_price * o.quantity), 0) AS total
             FROM orders_raw o
-            WHERE o.bought_at BETWEEN :df AND :dt
+            WHERE o.bought_at >= :df AND o.bought_at < :dt
               AND o.tenant_id = :tenant_id
               AND o.status = 'READY_FOR_PROCESSING'
+              AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
               AND (o.currency = :currency OR o.currency IS NULL)
               {acct_filter}
         """)
@@ -2361,6 +2369,7 @@ def _build_attributed_sku_billing_sql(account_id: int | None) -> text:
               AND o.sku IS NOT NULL
               {acct_where_orders}
               AND o.status = 'READY_FOR_PROCESSING'
+              AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
               AND (o.currency = :currency OR o.currency IS NULL)
             GROUP BY o.order_id, trim(o.sku)
         ),
@@ -2378,6 +2387,7 @@ def _build_attributed_sku_billing_sql(account_id: int | None) -> text:
               AND sku IS NOT NULL
               {acct_where_orders}
               AND status = 'READY_FOR_PROCESSING'
+              AND fulfillment_status IS DISTINCT FROM 'CANCELLED'
               AND (currency = :currency OR currency IS NULL)
         ),
         attributed_billing AS (
@@ -2515,6 +2525,7 @@ def _build_attributed_sku_detail_billing_sql(account_id: int | None) -> text:
               AND o.sku IS NOT NULL
               {acct_where_orders}
               AND o.status = 'READY_FOR_PROCESSING'
+              AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
               AND (o.currency = :currency OR o.currency IS NULL)
             GROUP BY o.order_id, trim(o.sku)
         ),
@@ -2532,6 +2543,7 @@ def _build_attributed_sku_detail_billing_sql(account_id: int | None) -> text:
               AND sku IS NOT NULL
               {acct_where_orders}
               AND status = 'READY_FOR_PROCESSING'
+              AND fulfillment_status IS DISTINCT FROM 'CANCELLED'
               AND (currency = :currency OR currency IS NULL)
         ),
         attributed_billing AS (
@@ -2616,6 +2628,7 @@ def _neutral_full_refund_orders_ctes(account_id: int | None) -> str:
             WHERE o.order_id IS NOT NULL
               AND o.tenant_id = :tenant_id
               AND o.status = 'READY_FOR_PROCESSING'
+              AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
               AND (o.currency = :currency OR o.currency IS NULL)
               AND ((o.bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date BETWEEN :df_date AND :dt_date
               {acct_where_orders}
@@ -2772,6 +2785,7 @@ def _build_customer_returns_summary_sql(account_id: int | None) -> text:
                 FROM orders_raw o
                 WHERE o.order_id IS NOT NULL
                   AND o.tenant_id = :tenant_id
+                  AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
                   AND o.offer_id IS NOT NULL
                   AND (o.currency = :currency OR o.currency IS NULL)
                   AND ((o.bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date BETWEEN :df_date AND :dt_date
@@ -2809,6 +2823,7 @@ def _build_customer_returns_per_sku_sql(account_id: int | None) -> text:
             FROM orders_raw o
             WHERE o.order_id IS NOT NULL
               AND o.tenant_id = :tenant_id
+              AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
               AND o.offer_id IS NOT NULL
               AND o.sku IS NOT NULL
               {acct_where_orders}
@@ -3068,7 +3083,7 @@ def _build_neutral_cancelled_orders_summary_sql(account_id: int | None) -> text:
                 COALESCE(SUM(o.quantity), 0) AS units,
                 COALESCE(SUM(o.unit_price * o.quantity), 0) AS gross_value
             FROM orders_raw o
-            WHERE o.bought_at BETWEEN :df AND :dt
+            WHERE o.bought_at >= :df AND o.bought_at < :dt
               AND o.tenant_id = :tenant_id
               AND o.status = 'CANCELLED'
               AND (o.currency = :currency OR o.currency IS NULL)

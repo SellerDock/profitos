@@ -82,6 +82,7 @@ def recent_orders(
         SELECT order_id
         FROM orders_raw
         WHERE status NOT IN ('CANCELLED')
+          AND fulfillment_status IS DISTINCT FROM 'CANCELLED'
           AND tenant_id = :tenant_id
           AND (currency = 'PLN' OR currency IS NULL)
           {account_filter}
@@ -270,7 +271,7 @@ def recent_orders(
               AND tenant_id = :tenant_id
               AND offer_id = ANY(:offers)
               AND type != ALL(:excl)
-              AND occurred_at BETWEEN :df AND :dt
+              AND occurred_at >= :df AND occurred_at < :dt
         """), {
             "offers": offer_ids,
             "excl": list(_ACCOUNT_LEVEL_TYPES),

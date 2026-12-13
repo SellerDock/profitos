@@ -44,6 +44,8 @@ class OrderRaw(Base):
     delivery_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=0)
     currency: Mapped[str] = mapped_column(String(3), default="PLN")
     status: Mapped[str | None] = mapped_column(String(64))
+    fulfillment_status: Mapped[str | None] = mapped_column(String(64))
+    fulfillment_status_at: Mapped[datetime | None] = mapped_column(DateTime)
     bought_at: Mapped[datetime | None] = mapped_column(DateTime)
     inserted_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
@@ -257,3 +259,20 @@ class SyncLog(Base):
     billing_count: Mapped[int] = mapped_column(Integer, default=0)
     offers_count: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text)
+
+
+SYNC_STAGES = ("orders", "billing", "offers", "customer_returns", "payment_refunds", "order_events")
+
+
+class SyncStageStatus(Base):
+    """Most recent success and error for an account synchronization stage."""
+    __tablename__ = "sync_stage_status"
+    __table_args__ = (UniqueConstraint("tenant_id", "account_id", "stage", name="uq_sync_stage_status"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, default=1, index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True)
+    stage: Mapped[str] = mapped_column(String(32), nullable=False)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_error: Mapped[str | None] = mapped_column(Text)

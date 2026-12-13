@@ -13,14 +13,18 @@ commits, and rolls the session back before exit.
 Purchase costs live in a client-side encrypted Financial Vault. This script
 does NOT decrypt anything and does not accept a password or key. It returns
 the encrypted envelopes exactly as stored (plus the public vault parameters);
-the caller is responsible for decryption.
+the caller is responsible for decryption. Format 2 adds completeness per account,
+including stage timestamps, a critical-stage watermark and a partial flag.
+missing_cost contains row counts and units_sold for rows without an encrypted
+cost, both in total and per account.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 from types import SimpleNamespace
 
 from sqlalchemy import tuple_
@@ -28,10 +32,11 @@ from sqlalchemy import tuple_
 from app.core.database import SessionLocal
 from app.core.tenant import TenantScope
 from app.models.account import Account
+from app.models.raw_data import SYNC_STAGES, SyncStageStatus
 from app.models.sku import EncryptedSkuCost, FinancialVault
 from app.services.dashboard_engine import DashboardEngine, get_custom_period
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 CURRENCY = "PLN"
 VAULT_SCOPE = "global"
 
@@ -146,10 +151,48 @@ def _serialize_row(row, account_id: int, cost_updated_at: dict[tuple[str, str], 
         "encrypted_cost": envelope,
         # Optional since 1.4: encrypted cost history valid on the sale dates, with the
         # share of cogs_units priced by each entry. Consumers without support keep using
-        # encrypted_cost (current cost); the format version deliberately stays 1.
+        # encrypted_cost (current cost); the existing fields remain available in format 2.
         "cost_segments": getattr(row, "cost_segments", None),
         "cost_updated_at": updated_at.isoformat() if updated_at is not None else None,
     }
+
+
+def _load_completeness(db, tenant_id: int, account_ids: list[int], date_to: date) -> dict:
+    statuses = db.query(SyncStageStatus).filter(
+        SyncStageStatus.tenant_id == tenant_id,
+        SyncStageStatus.account_id.in_(account_ids),
+    ).all()
+    by_key = {(status.account_id, status.stage): status for status in statuses}
+    end_utc = datetime.combine(date_to + timedelta(days=1), time.min, ZoneInfo("Europe/Warsaw")).astimezone(UTC).replace(tzinfo=None)
+    result = {}
+    for account_id in account_ids:
+        stages = {}
+        critical = []
+        partial = False
+        for stage in SYNC_STAGES:
+            status = by_key.get((account_id, stage))
+            success = status.last_success_at if status else None
+            error = status.last_error_at if status else None
+            stages[stage] = {
+                "last_success_at": success.replace(tzinfo=UTC).isoformat() if success else None,
+                "last_error_at": error.replace(tzinfo=UTC).isoformat() if error else None,
+            }
+            if error is not None and (success is None or error > success):
+                partial = True
+            if stage in ("orders", "billing"):
+                if success is None:
+                    partial = True
+                if success is not None:
+                    critical.append(success)
+        through = min(critical) if len(critical) == 2 else None
+        if through is None or through < end_utc:
+            partial = True
+        result[account_id] = {
+            "stages": stages,
+            "complete_through": through.replace(tzinfo=UTC).isoformat() if through else None,
+            "partial": partial,
+        }
+    return result
 
 
 def build_export(
@@ -185,7 +228,20 @@ def build_export(
         for account_id, row in collected
     ]
 
+    per_account = {account_id: {"rows": 0, "units_sold": 0} for account_id in accounts}
+    for account_id, row in collected:
+        if not row.encrypted_cost:
+            per_account[account_id]["rows"] += 1
+            per_account[account_id]["units_sold"] += row.units_sold
+    missing_cost = {
+        "rows": sum(value["rows"] for value in per_account.values()),
+        "units_sold": sum(value["units_sold"] for value in per_account.values()),
+        "per_account": per_account,
+    }
+
     return {
+        "completeness": _load_completeness(db, tenant_id, accounts, date_to),
+        "missing_cost": missing_cost,
         "format": FORMAT_VERSION,
         "tenant_id": tenant_id,
         "date_from": date_from.isoformat(),

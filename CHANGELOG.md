@@ -2,6 +2,20 @@
 
 Format opiera się na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
+## [Niewydane]
+
+## [1.6.0] – 2026-12-13
+
+### Dodano
+
+- Eksport zysku SKU (`format` 2) zawiera informacje o kompletności synchronizacji i brakujących kosztach zakupu (#13). Dotychczasowe pola bez zmian; odbiorca, który akceptuje tylko `format` 1, wymaga aktualizacji. Wymaga migracji bazy.
+
+### Poprawiono
+
+- Zamówienia na granicy okresów są liczone tylko raz, a daty z przesunięciem strefy czasowej są przeliczane na UTC (#12).
+- Zamówienia anulowane przez sprzedającego nie zawyżają sprzedaży i zysku – opłaty Allegro pozostają w wyniku konta (#11). Wymaga migracji bazy; status realizacji zamówień pobranych przed aktualizacją uzupełni się przy kolejnej synchronizacji w jej zakresie dni.
+- Nieudane obliczenie danych pulpitu nie zostawia w pamięci blokady klucza (#14).
+
 ## [1.5.0] – 2026-12-03
 
 ### Poprawiono (audyt obliczeń zysku z 13.11.2026, #6 i #7)

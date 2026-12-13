@@ -33,7 +33,8 @@ def build_cost_segments(db, tenant_id, sku_to_source, df, dt, currency, account_
                SUM(o.quantity) AS units
         FROM orders_raw o
         WHERE o.tenant_id = :tenant_id AND o.status = 'READY_FOR_PROCESSING'
-          AND o.bought_at BETWEEN :df AND :dt
+          AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
+          AND o.bought_at >= :df AND o.bought_at < :dt
           AND (o.currency = :currency OR o.currency IS NULL)
           AND trim(o.sku) = ANY(:skus)
           {account_filter}

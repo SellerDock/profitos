@@ -30,21 +30,33 @@ DEFAULT_TTL_SECONDS = 90.0
 _cache_lock = threading.Lock()
 _cache: dict[tuple, tuple[float, object]] = {}
 _key_locks: dict[tuple, threading.Lock] = {}
+# Number of threads currently holding or waiting for each per-key lock.
+# The lock is dropped from _key_locks when the last user releases it, also
+# after compute() raised, so failed keys do not leak lock objects (#14).
+_key_users: dict[tuple, int] = {}
 
 
 def _evict_expired(now: float) -> None:
     expired = [k for k, (expires_at, _) in _cache.items() if expires_at <= now]
     for k in expired:
         del _cache[k]
-        lock = _key_locks.get(k)
-        # Only drop the lock if nobody is currently holding it, otherwise a
-        # concurrent single-flight computation could end up using a lock
-        # object no other thread can see anymore.
-        if lock is not None and lock.acquire(blocking=False):
-            try:
-                del _key_locks[k]
-            finally:
-                lock.release()
+
+
+def _acquire_key_lock(key: tuple) -> threading.Lock:
+    """Return the shared lock for `key` and register the caller. Needs _cache_lock."""
+    lock = _key_locks.setdefault(key, threading.Lock())
+    _key_users[key] = _key_users.get(key, 0) + 1
+    return lock
+
+
+def _release_key_lock(key: tuple) -> None:
+    with _cache_lock:
+        users = _key_users.get(key, 0) - 1
+        if users > 0:
+            _key_users[key] = users
+        else:
+            _key_users.pop(key, None)
+            _key_locks.pop(key, None)
 
 
 def cached_call(key: tuple, compute: Callable[[], T], ttl: float = DEFAULT_TTL_SECONDS) -> T:
@@ -61,15 +73,18 @@ def cached_call(key: tuple, compute: Callable[[], T], ttl: float = DEFAULT_TTL_S
         entry = _cache.get(key)
         if entry is not None and entry[0] > now:
             return entry[1]
-        key_lock = _key_locks.setdefault(key, threading.Lock())
+        key_lock = _acquire_key_lock(key)
 
-    with key_lock:
-        now = time.monotonic()
-        with _cache_lock:
-            entry = _cache.get(key)
-            if entry is not None and entry[0] > now:
-                return entry[1]
-        value = compute()
-        with _cache_lock:
-            _cache[key] = (time.monotonic() + ttl, value)
-        return value
+    try:
+        with key_lock:
+            now = time.monotonic()
+            with _cache_lock:
+                entry = _cache.get(key)
+                if entry is not None and entry[0] > now:
+                    return entry[1]
+            value = compute()
+            with _cache_lock:
+                _cache[key] = (time.monotonic() + ttl, value)
+            return value
+    finally:
+        _release_key_lock(key)

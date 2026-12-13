@@ -113,10 +113,12 @@ def _isolated_dashboard_cache() -> Iterator[None]:
     with dashboard_cache._cache_lock:
         dashboard_cache._cache.clear()
         dashboard_cache._key_locks.clear()
+        dashboard_cache._key_users.clear()
     yield
     with dashboard_cache._cache_lock:
         dashboard_cache._cache.clear()
         dashboard_cache._key_locks.clear()
+        dashboard_cache._key_users.clear()
 
 
 @pytest.fixture

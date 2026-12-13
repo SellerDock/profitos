@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import text
 
 from app.models.account import Account
-from app.models.raw_data import OrderRaw
+from app.models.raw_data import OrderRaw, SyncStageStatus
 from app.models.sku import EncryptedSkuCost, FinancialVault, SkuMaster
 from app.models.tenant import Tenant
 from scripts.export_sku_profit_components import main
@@ -159,7 +159,7 @@ def test_exports_two_accounts_with_envelopes_and_vault(export_fixture, capsys):
     assert captured.err == ""
     payload = json.loads(captured.out)
 
-    assert payload["format"] == 1
+    assert payload["format"] == 2
     assert payload["tenant_id"] == data["tenant_a_id"]
     assert payload["date_from"] == DATE_FROM
     assert payload["date_to"] == DATE_TO
@@ -298,3 +298,48 @@ def test_script_does_not_write_to_database(export_fixture, capsys):
     capsys.readouterr()
     assert code == 0
     assert snapshot() == before
+
+
+def test_completeness_and_missing_cost(export_fixture, capsys):
+    data = export_fixture
+    db = data["db"]
+    account = data["acc_a1_id"]
+    other = data["acc_a2_id"]
+    for stage in ("orders", "billing"):
+        db.add(SyncStageStatus(
+            tenant_id=data["tenant_a_id"], account_id=account, stage=stage,
+            last_success_at=datetime(2026, 9, 1, 0, 0),
+        ))
+    db.commit()
+    assert main(_argv(data["tenant_a_id"], [account, other])) == 0
+    payload = json.loads(capsys.readouterr().out)
+    complete = payload["completeness"][str(account)]
+    assert complete["partial"] is False
+    assert complete["complete_through"] == "2026-09-01T00:00:00+00:00"
+    assert payload["completeness"][str(other)]["partial"] is True
+    assert payload["completeness"][str(other)]["complete_through"] is None
+    assert payload["missing_cost"] == {
+        "rows": 1, "units_sold": 1,
+        "per_account": {str(account): {"rows": 1, "units_sold": 1},
+                        str(other): {"rows": 0, "units_sold": 0}},
+    }
+
+    billing = db.query(SyncStageStatus).filter_by(account_id=account, stage="billing").one()
+    billing.last_error_at = datetime(2026, 9, 2)
+    billing.last_error = "billing failed"
+    db.commit()
+    assert main(_argv(data["tenant_a_id"], [account])) == 0
+    assert json.loads(capsys.readouterr().out)["completeness"][str(account)]["partial"] is True
+
+
+def test_completeness_uses_warsaw_period_end(export_fixture, capsys):
+    data = export_fixture
+    db = data["db"]
+    for stage in ("orders", "billing"):
+        db.add(SyncStageStatus(
+            tenant_id=data["tenant_a_id"], account_id=data["acc_a1_id"], stage=stage,
+            last_success_at=datetime(2026, 8, 31, 21, 59, 59),
+        ))
+    db.commit()
+    assert main(_argv(data["tenant_a_id"], [data["acc_a1_id"]])) == 0
+    assert json.loads(capsys.readouterr().out)["completeness"][str(data["acc_a1_id"])]["partial"] is True

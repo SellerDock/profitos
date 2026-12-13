@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, text
+from sqlalchemy import case, func, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -22,6 +22,7 @@ from app.models.raw_data import (
     PaymentRefundRaw,
     StockLevel,
     SyncLog,
+    SyncStageStatus,
 )
 from app.models.sku import SkuMaster
 from app.services.allegro import AllegroService
@@ -155,16 +156,28 @@ class ImportService:
         order_events_count = customer_returns_count = payment_refunds_count = 0
         error: str | None = None
 
+        stage = "orders"
         try:
             self._remove_expired_smart_estimates(account_id, tenant_id)
             self._sync_billing_types_if_stale(account_id)
             orders_count = self._sync_orders(account_id, tenant_id, date_from, date_to)
+            self._record_stage_status(tenant_id, account_id, stage)
+            stage = "billing"
             billing_count = self._sync_billing(account_id, tenant_id, date_from, date_to)
+            self._record_stage_status(tenant_id, account_id, stage)
             self._remove_replaced_smart_estimates(account_id, tenant_id)
+            stage = "offers"
             offers_count = self._sync_offers(account_id, tenant_id).offers
+            self._record_stage_status(tenant_id, account_id, stage)
+            stage = "customer_returns"
             customer_returns_count = self._sync_customer_returns(account_id, tenant_id, date_from, date_to)
+            self._record_stage_status(tenant_id, account_id, stage)
+            stage = "payment_refunds"
             payment_refunds_count = self._sync_payment_refunds(account_id, tenant_id, date_from, date_to)
+            self._record_stage_status(tenant_id, account_id, stage)
+            stage = "order_events"
             order_events_count = self._sync_order_events(account_id, tenant_id)
+            self._record_stage_status(tenant_id, account_id, stage)
             logger.info(
                 "Sync OK account=%d orders=%d billing=%d offers=%d customer_returns=%d payment_refunds=%d order_events=%d days=%d",
                 account_id, orders_count, billing_count, offers_count, customer_returns_count, payment_refunds_count, order_events_count, days,
@@ -173,6 +186,7 @@ class ImportService:
             error = str(exc)
             logger.error("Sync FAILED account=%d: %s", account_id, error)
             self.db.rollback()
+            self._record_stage_status(tenant_id, account_id, stage, error=error)
 
         log = SyncLog(
             tenant_id=tenant_id,
@@ -198,6 +212,22 @@ class ImportService:
             error=error,
         )
 
+    def _record_stage_status(self, tenant_id: int, account_id: int, stage: str, error: str | None = None) -> None:
+        """Persist status separately, without changing the synchronization result."""
+        try:
+            values = {"last_success_at": _now()} if error is None else {
+                "last_error_at": _now(), "last_error": error[:500],
+            }
+            stmt = pg_insert(SyncStageStatus).values(
+                tenant_id=tenant_id, account_id=account_id, stage=stage, **values,
+            )
+            with self.db.get_bind().begin() as connection:
+                connection.execute(stmt.on_conflict_do_update(
+                    constraint="uq_sync_stage_status", set_=values,
+                ))
+        except Exception:
+            logger.exception("Could not record sync stage status account=%d stage=%s", account_id, stage)
+
     # ── Private sync methods ───────────────────────────────────────────────
 
     def sync_offers_only(self, account_id: int) -> OfferSyncResult:
@@ -207,6 +237,7 @@ class ImportService:
         return self._sync_offers(account.id, account.tenant_id)
 
     def _sync_orders(self, account_id: int, tenant_id: int, date_from: str, date_to: str) -> int:
+        observed_at = _now()
         rows = self.allegro.get_all_orders(account_id, date_from, date_to)
         if not rows:
             return 0
@@ -226,6 +257,8 @@ class ImportService:
                     "delivery_amount": Decimal(str(r.get("delivery_amount", "0") or "0")),
                     "currency": r["currency"],
                     "status": r["status"],
+                    "fulfillment_status": r.get("fulfillment_status"),
+                    "fulfillment_status_at": observed_at if r.get("fulfillment_status") is not None else None,
                     "bought_at": _parse_dt(r["bought_at"]),
                 }
                 for r in rows
@@ -235,6 +268,18 @@ class ImportService:
             index_elements=["line_item_id"],
             set_={
                 "status": stmt.excluded.status,
+                "fulfillment_status": case(
+                    (stmt.excluded.fulfillment_status.is_not(None) &
+                     ((OrderRaw.fulfillment_status_at.is_(None)) | (stmt.excluded.fulfillment_status_at >= OrderRaw.fulfillment_status_at)),
+                     stmt.excluded.fulfillment_status),
+                    else_=OrderRaw.fulfillment_status,
+                ),
+                "fulfillment_status_at": case(
+                    (stmt.excluded.fulfillment_status.is_not(None) &
+                     ((OrderRaw.fulfillment_status_at.is_(None)) | (stmt.excluded.fulfillment_status_at >= OrderRaw.fulfillment_status_at)),
+                     stmt.excluded.fulfillment_status_at),
+                    else_=OrderRaw.fulfillment_status_at,
+                ),
                 "unit_price": stmt.excluded.unit_price,
                 "vat_rate": stmt.excluded.vat_rate,
                 "quantity": stmt.excluded.quantity,
@@ -437,20 +482,42 @@ class ImportService:
 
     def _apply_order_events_to_orders(self, events: list[dict], account_id: int, tenant_id: int) -> int:
         status_by_order: dict[str, str] = {}
+        fulfillment_orders: set[str] = set()
         for event in events:
             order_id = ((event.get("order") or {}).get("checkoutForm") or {}).get("id")
             event_type = event.get("type")
             if not order_id or not event_type:
                 continue
-            if event_type in {"BUYER_CANCELLED", "AUTO_CANCELLED"}:
+            if event_type == "FULFILLMENT_STATUS_CHANGED":
+                fulfillment_orders.add(order_id)
+            elif event_type in {"BUYER_CANCELLED", "AUTO_CANCELLED"}:
                 status_by_order[order_id] = "CANCELLED"
             elif event_type == "READY_FOR_PROCESSING" and status_by_order.get(order_id) != "CANCELLED":
                 status_by_order[order_id] = "READY_FOR_PROCESSING"
 
-        if not status_by_order:
-            return 0
-
         updated = 0
+        for order_id in fulfillment_orders:
+            observed_at = _now()
+            try:
+                form = self.allegro.get_checkout_form(account_id, order_id)
+            except Exception as exc:  # one unreadable form must not stop the event sync
+                logger.warning("Fulfillment refresh failed account=%d order=%s: %s", account_id, order_id, exc)
+                continue
+            fulfillment_status = (form.get("fulfillment") or {}).get("status")
+            if fulfillment_status is None:
+                continue
+            result = self.db.execute(
+                text("""
+                    UPDATE orders_raw
+                    SET fulfillment_status = :status, fulfillment_status_at = :observed_at
+                    WHERE tenant_id = :tenant_id AND account_id = :account_id
+                      AND order_id = :order_id
+                      AND (fulfillment_status_at IS NULL OR fulfillment_status_at <= :observed_at)
+                """),
+                {"status": fulfillment_status, "observed_at": observed_at,
+                 "tenant_id": tenant_id, "account_id": account_id, "order_id": order_id},
+            )
+            updated += result.rowcount or 0
         for order_id, status in status_by_order.items():
             result = self.db.execute(
                 text("""
@@ -825,13 +892,13 @@ class ImportService:
 def _parse_dt(value: str | None) -> datetime | None:
     if not value:
         return None
-    for fmt in ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S%z"):
-        try:
-            dt = datetime.strptime(value, fmt)
-            return dt.replace(tzinfo=None)
-        except ValueError:
-            continue
-    return None
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(UTC).replace(tzinfo=None)
+    return dt
 
 
 def _dedupe_by_id(rows: list[dict]) -> list[dict]:

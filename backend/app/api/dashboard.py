@@ -318,7 +318,7 @@ def debug_billing_types(
                 SELECT type, COUNT(*) AS cnt
                 FROM billing_raw
                 WHERE tenant_id = :tenant_id
-                  AND occurred_at BETWEEN :df AND :dt
+                  AND occurred_at >= :df AND occurred_at < :dt
                 GROUP BY type ORDER BY cnt DESC
             """),
             {"tenant_id": scope.tenant_id, "df": p.date_from, "dt": p.date_to},

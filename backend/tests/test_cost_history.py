@@ -157,14 +157,14 @@ def test_recent_orders_use_cost_valid_on_sale_date(db_session):
         db_session.rollback()
 
 
-def test_export_includes_cost_segments_and_keeps_format_1(db_session):
+def test_export_includes_cost_segments_in_format_2(db_session):
     from scripts.export_sku_profit_components import build_export
 
     try:
         _suffix, sku, account, history = _seed_history_sales(db_session)
         payload = build_export(db_session, tenant_id=1, date_from=date(2026, 1, 1),
                                date_to=date(2026, 2, 28), account_ids=[account.id])
-        assert payload["format"] == 1
+        assert payload["format"] == 2
         row = next(r for r in payload["rows"] if r["sku_key"] == sku)
         assert row["encrypted_cost"]["ciphertext"] == "current"
         assert [(s["history_id"], s["units"]) for s in row["cost_segments"]] == [

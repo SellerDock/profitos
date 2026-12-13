@@ -259,9 +259,19 @@ class AllegroService:
                     "delivery_method_name": delivery_method.get("name"),
                     "currency": price_obj.get("currency", "PLN"),
                     "status": status,
+                    "fulfillment_status": (form.get("fulfillment") or {}).get("status"),
                     "bought_at": item.get("boughtAt"),
                 })
         return rows
+
+    def get_checkout_form(self, account_id: int, order_id: str) -> dict:
+        """Fetch the current checkout form after a fulfillment event."""
+        account = self.refresh_token_if_needed(account_id)
+        response = self._get_with_retry(
+            f"{ALLEGRO_API_BASE}/order/checkout-forms/{order_id}",
+            params={}, headers=self._headers(account), timeout=15,
+        )
+        return response.json()
 
     def get_all_billing(self, account_id: int, date_from: str, date_to: str) -> list[dict]:
         """Billing API has strict offset+limit ≤ 10 000. We iterate over 7-day
@@ -710,13 +720,10 @@ def _extract_ads_service_date(entry: dict) -> date | None:
 
 def _parse_iso(value: str) -> datetime:
     """Parse ISO-8601 string to naive UTC datetime."""
-    for fmt in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S.%fZ"):
-        try:
-            return datetime.strptime(value, fmt)
-        except ValueError:
-            continue
-    # fallback: strip timezone offset
-    return datetime.fromisoformat(value[:19])
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(UTC).replace(tzinfo=None)
+    return dt
 
 
 def _account_name_from_profile(profile: dict) -> str:
