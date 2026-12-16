@@ -21,6 +21,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.core.tenant import TenantScope, get_scope
 from app.models.account import Account
 from app.models.raw_data import AllegroAdsImport
+from app.services.mink_import import MINK_CAMPAIGN
 
 logger = logging.getLogger("apos.ads_import")
 
@@ -203,6 +204,8 @@ def _rows_to_records(
 
         offer_id = row.get("Numer klikniętej oferty", "").strip()
         campaign_name = row.get("Nazwa kampanii", "").strip()
+        if campaign_name == MINK_CAMPAIGN:
+            raise ValueError("Nazwa kampanii zarezerwowana dla synchronizacji Mink")
         ad_group = row.get("Nazwa grupy reklam", "").strip()
         period_str = row.get("Okres") or row.get("Początek okresu", "")
 
@@ -387,12 +390,12 @@ def list_ads_imports(
                 SUM(cost) AS total_cost
             FROM allegro_ads_imports
             WHERE tenant_id = :tenant_id
-              AND account_id = :aid
+              AND account_id = :aid AND campaign_name <> :mink
             GROUP BY imported_filename
             ORDER BY MAX(imported_at) DESC
             LIMIT 50
         """),
-        {"tenant_id": scope.tenant_id, "aid": account_id},
+        {"mink": MINK_CAMPAIGN, "tenant_id": scope.tenant_id, "aid": account_id},
     ).mappings().all()
 
     return [
@@ -429,10 +432,10 @@ def delete_ads_import(
         text("""
             DELETE FROM allegro_ads_imports
             WHERE tenant_id = :tenant_id
-              AND account_id = :aid
+              AND account_id = :aid AND campaign_name <> :mink
               AND ad_date BETWEEN :df AND :dt
         """),
-        {"tenant_id": scope.tenant_id, "aid": account_id, "df": df, "dt": dt},
+        {"mink": MINK_CAMPAIGN, "tenant_id": scope.tenant_id, "aid": account_id, "df": df, "dt": dt},
     )
     scope.db.commit()
     return {"deleted": result.rowcount, "date_from": str(df), "date_to": str(dt)}

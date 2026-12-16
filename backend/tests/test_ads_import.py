@@ -438,6 +438,8 @@ def _ensure_test_account(db: Session) -> int:
         VALUES (1, 1, 'Test Account', 'dummy_id', 'dummy_secret', '#6366f1')
         ON CONFLICT (id) DO NOTHING
     """))
+    # The explicit fixture ID must not collide with the next generated account.
+    db.execute(text("SELECT nextval(pg_get_serial_sequence('accounts', 'id'))"))
     db.commit()
     return 1
 
@@ -622,3 +624,49 @@ def test_upload_rejects_file_over_limit():
     with pytest.raises(HTTPException) as error:
         upload_ads_import(1, upload, scope)
     assert error.value.status_code == 413
+
+
+def test_mink_reconciles_per_day_and_preserves_manual_import(db):
+    from app.models.raw_data import AllegroAdsImport, BillingRaw
+    from app.services.dashboard_engine import DashboardEngine, get_custom_period
+    from app.services.mink_import import import_days
+
+    aid = _ensure_test_account(db)
+    db.execute(text("UPDATE accounts SET allegro_user_id='1234567890' WHERE id=:aid"), {"aid": aid})
+    from app.models.raw_data import OfferCache
+    from app.models.sku import SkuMaster
+
+    db.add(SkuMaster(tenant_id=1, sku_key="MINK-TEST", name="Mink", vat_rate=Decimal("23")))
+    for oid in ("123", "456"):
+        db.add(OfferCache(tenant_id=1, account_id=aid, sku="MINK-TEST", offer_id=oid))
+    engine = DashboardEngine(operator_scope(db))
+    scope = dict(account_id=aid, tenant_id=1, merchant_id="1234567890")
+    period = get_custom_period("2026-04-07", "2026-04-08")
+    db.add(BillingRaw(tenant_id=1, account_id=aid, entry_id="test-mink-charge", type="NSP",
+                      amount=Decimal("-13"), currency="PLN", occurred_at=datetime(2026, 4, 10),
+                      ads_service_date=date(2026, 4, 7)))
+    db.add(AllegroAdsImport(tenant_id=1, account_id=aid, campaign_name="Manual", offer_id="123",
+                            ad_date=date(2026, 4, 7), cost=Decimal("10")))
+    days = {"2026-04-07": {"total": "3", "offers": {"123": "3"}},
+            "2026-04-08": {"total": "5", "offers": {"123": "4", "456": "1"}}}
+    assert import_days(db, **scope, days=days)["changed"] == 3
+    assert import_days(db, **scope, days=days)["changed"] == 0
+    summary = engine.summary(period, account_id=aid)
+    assert (summary.ads_imported_cost, summary.ads_mink_cost, summary.ads_nsp_adjustment_cost,
+            summary.ads_cost) == ("10.00", "8.00", "0.00", "18.00")
+    assert engine.summary(period).ads_mink_cost == "8.00"
+    product = next(r for r in engine.products(period, account_id=aid) if r.sku_key == "MINK-TEST")
+    for item in (product, engine.product_detail("MINK-TEST", period, account_id=aid)):
+        assert item.ads_mink_cost == "8.00"
+        assert item.ads_imported_cost == "10.00"
+        assert item.ads_cost == "18.00"
+    with pytest.raises(ValueError):
+        import_days(db, **{**scope, "tenant_id": 999999}, days=days)
+    days["2026-04-08"]["offers"]["456"] = "0"
+    with pytest.raises(ValueError):
+        import_days(db, **scope, days=days)
+    days["2026-04-08"]["total"] = "4"
+    assert import_days(db, **scope, days=days)["removed"] == 1
+    db.flush()
+    assert engine.summary(period, account_id=aid).ads_cost == "17.00"
+    db.rollback()

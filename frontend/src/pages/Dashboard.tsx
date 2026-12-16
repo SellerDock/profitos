@@ -46,7 +46,8 @@ function UnallocatedCostsNote({ data, currency }: { data: PnLSummary; currency: 
 const profitPerUnitLabel = (showNet: boolean) => showNet ? 'Zysk netto / szt.' : 'Zysk brutto / szt.'
 
 const ADS_IMP_INFO = 'Koszt Allegro Ads z zaimportowanego pliku statystyk ofert. To jest podstawowe źródło przypisania kosztu reklamy do konkretnych ofert/SKU.'
-const ADS_NSP_INFO = 'Korekta Allegro Ads z billing API (NSP), która wyrównuje import IMP do kosztu widocznego w API. Wartość dodatnia oznacza brakujący koszt z API względem importu; wartość ujemna oznacza, że import jest wyższy niż NSP.'
+const MINK_INFO = 'Koszt kampanii Mink przypisany do reklamowanych ofert według dnia emisji.'
+const ADS_NSP_INFO = 'Różnica między opłatami Allegro a sumą kosztów z pliku i Mink. ProfitOS oblicza ją osobno dla każdego konta i dnia. Do czasu zaksięgowania opłat uwzględnia dostępne koszty z pliku i Mink.'
 
 function toLocalIsoDate(dateValue: Date) {
   const d = new Date(dateValue)
@@ -505,6 +506,13 @@ function DetailPanel({ data, color, isVatPayer, currency }: { data: PnLSummary; 
                   code: 'IMP',
                   info: ADS_IMP_INFO,
                 },
+                ...(Number(data.ads_mink_cost) > 0 ? [{
+                  label: 'Mink Ads',
+                  value: vatMoney(data.ads_mink_cost ?? '0', { isVatPayer, sign: 'minus' as const }).text,
+                  title: vatMoney(data.ads_mink_cost ?? '0', { isVatPayer }).title,
+                  code: 'MINK',
+                  info: MINK_INFO,
+                }] : []),
                 {
                   label: 'Allegro Ads NSP',
                   value: signedVatMoney(data.ads_nsp_adjustment_cost, { isVatPayer }).text,
@@ -1255,6 +1263,9 @@ function ProductDetailModal({
                   <PnLLine label="Opłata za wyróżnienie" code="FEA" val={vatMoney(d.featuring_cost, { isVatPayer, sign: 'minus' }).text} title={vatMoney(d.featuring_cost, { isVatPayer }).title} cl={nc(d.featuring_cost)} sub />
                   <PnLLine label="Prowizja kampanii" code="BRG" val={vatMoney(d.campaign_commission_cost, { isVatPayer, sign: 'minus' }).text} title={vatMoney(d.campaign_commission_cost, { isVatPayer }).title} cl={nc(d.campaign_commission_cost)} sub />
                   <PnLLine label="Allegro Ads IMP" code="IMP" val={vatMoney(d.ads_imported_cost, { isVatPayer, sign: 'minus' }).text} title={vatMoney(d.ads_imported_cost, { isVatPayer }).title} cl={nc(d.ads_imported_cost)} info={ADS_IMP_INFO} sub />
+                  {Number(d.ads_mink_cost) > 0 && (
+                    <PnLLine label="Mink Ads" code="MINK" val={vatMoney(d.ads_mink_cost ?? '0', { isVatPayer, sign: 'minus' }).text} title={vatMoney(d.ads_mink_cost ?? '0', { isVatPayer }).title} cl={nc(d.ads_mink_cost ?? '0')} info={MINK_INFO} sub />
+                  )}
                   <PnLLine label="Allegro Ads NSP" code="NSP" val={signedVatMoney(d.ads_nsp_adjustment_cost, { isVatPayer }).text} title={signedVatMoney(d.ads_nsp_adjustment_cost, { isVatPayer }).title} cl={Number(d.ads_nsp_adjustment_cost) < 0 ? pc(String(Math.abs(Number(d.ads_nsp_adjustment_cost)))) : nc(d.ads_nsp_adjustment_cost)} info={ADS_NSP_INFO} sub />
                   <PnLLine label="Monety" code="CPF/RCP" val={vatMoney(d.coins_cost, { isVatPayer, sign: 'minus' }).text} title={vatMoney(d.coins_cost, { isVatPayer }).title} cl={nc(d.coins_cost)} sub />
                 </PnLSection>

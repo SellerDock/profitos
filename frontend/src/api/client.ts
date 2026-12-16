@@ -470,6 +470,7 @@ export interface PnLSummary {
   commission_cost: string             // SUC
   featuring_commission_cost: string   // FSF
   ads_cost: string                    // Allegro Ads total
+  ads_mink_cost?: string
   ads_imported_cost: string           // Allegro Ads IMP
   ads_nsp_adjustment_cost: string     // NSP reconciliation, can be negative
   smart_shipping_cost: string         // Allegro Delivery codes – buyer paid nothing
@@ -534,7 +535,7 @@ export interface DashboardProductRow {
   vat_rate: string
   units_sold: number; cogs_units?: string; returns_units: number; returns_pending_units: number; returns_rejected_units: number; revenue_gross: string; revenue_net: string
   commission_cost: string; featuring_commission_cost: string
-  ads_cost: string; ads_imported_cost: string; ads_nsp_adjustment_cost: string; smart_shipping_cost: string; smart_forecast_cost: string; shipping_passthrough_cost: string
+  ads_cost: string; ads_imported_cost: string; ads_mink_cost?: string; ads_nsp_adjustment_cost: string; smart_shipping_cost: string; smart_forecast_cost: string; shipping_passthrough_cost: string
   foreign_shipping_cost: string
   featuring_cost: string; coins_cost: string; campaign_commission_cost: string; campaign_bonus: string; price_adjust_cost: string
   protect_cost: string; local_cost: string; subscription_cost: string
@@ -555,6 +556,7 @@ export interface ProductDetail {
   commission_cost: string             // SUC
   featuring_commission_cost: string   // FSF
   ads_cost: string                    // Allegro Ads total
+  ads_mink_cost?: string
   ads_imported_cost: string           // Allegro Ads IMP
   ads_nsp_adjustment_cost: string     // NSP reconciliation, can be negative
   smart_shipping_cost: string         // Allegro Delivery codes – buyer paid nothing (proportional)

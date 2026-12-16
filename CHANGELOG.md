@@ -4,6 +4,16 @@ Format opiera się na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
 ## [Niewydane]
 
+## [1.7.0] – 2026-12-16
+
+### Dodano
+
+- Import dziennych kosztów Mink według numeru oferty dla instalacji z podłączonym raportem. W podsumowaniu i w szczegółach produktu wydatki Mink są widoczne osobno. Usunięcie pliku Allegro Ads pozostawia koszty Mink.
+
+### Poprawiono
+
+- ProfitOS porównuje koszty reklam z opłatami NSP oddzielnie dla każdego konta i dnia emisji. Dopóki Allegro nie zaksięguje opłat za dany dzień, w wyniku pozostają znane koszty z pliku i Mink.
+
 ## [1.6.1] – 2026-12-16
 
 ### Poprawiono

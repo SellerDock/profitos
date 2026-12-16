@@ -42,6 +42,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 
 from app.core.tenant import TenantScope
+from app.services.mink_import import MINK_CAMPAIGN
 from app.services.cost_history import build_cost_segments
 
 DEFAULT_BILLING_VAT = Decimal("23")
@@ -388,6 +389,7 @@ class PnLSummary:
     featuring_commission_cost: str = "0.00"   # FSF
     ads_cost: str = "0.00"                    # Allegro Ads total after import/NSP reconciliation
     ads_imported_cost: str = "0.00"           # Allegro Ads IMP from uploaded offer stats
+    ads_mink_cost: str = "0.00"
     ads_nsp_adjustment_cost: str = "0.00"     # NSP billing reconciliation; may be negative when import exceeds NSP
     smart_shipping_cost: str = "0.00"         # delivery codes with Allegro Smart flag
     smart_forecast_cost: str = "0.00"         # synthetic SMART forecast included in smart_shipping_cost
@@ -501,6 +503,7 @@ class ProductSummaryRow:
     roi_pct: str | None
     other_cost: str = "0.00"
     cost_segments: list[dict] | None = None
+    ads_mink_cost: str = "0.00"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -585,6 +588,7 @@ class ProductDetail:
     kcap_ratio: str | None
     other_cost: str = "0.00"
     cost_segments: list[dict] | None = None
+    ads_mink_cost: str = "0.00"
     billing_vat_default_share: str = "0.00"
 
     def to_dict(self) -> dict:
@@ -688,6 +692,37 @@ class DashboardEngine:
         # Do not pass an empty array: FALSE is clearer and avoids any
         # dialect-specific empty-array adaptation edge cases.
         return f"AND {sku_expr} = ANY(:search_skus)" if search_skus else "AND FALSE"
+
+    def _ads_totals(self, account_id, df_date, dt_date, currency):
+        """Reconcile each account and service day independently, including late NSP."""
+        stmt = text(f"""
+            WITH imports AS (
+                SELECT account_id, ad_date AS day,
+                       SUM(cost) FILTER (WHERE campaign_name <> :mink) AS imp,
+                       SUM(cost) FILTER (WHERE campaign_name = :mink) AS mink
+                FROM allegro_ads_imports
+                WHERE tenant_id = :tenant AND (:aid IS NULL OR account_id = :aid)
+                  AND ad_date BETWEEN :df AND :dt AND :currency = 'PLN'
+                GROUP BY 1, 2
+            ), charges AS (
+                SELECT b.account_id, COALESCE(b.ads_service_date, {_BILLING_LOCAL_DATE_SQL}) AS day,
+                       -SUM(b.amount) AS billed
+                FROM billing_raw b
+                WHERE b.tenant_id = :tenant AND (:aid IS NULL OR b.account_id = :aid)
+                  AND b.currency = :currency AND b.type = 'NSP'
+                  AND COALESCE(b.ads_service_date, {_BILLING_LOCAL_DATE_SQL}) BETWEEN :df AND :dt
+                GROUP BY 1, 2
+            )
+            SELECT SUM(imp), SUM(mink),
+                   SUM(billed - COALESCE(imp, 0) - COALESCE(mink, 0)),
+                   COUNT(billed)
+            FROM imports FULL JOIN charges USING (account_id, day)
+        """)
+        imp, mink, adjustment, billed = self.db.execute(stmt, {
+            "tenant": self.tenant_id, "aid": account_id, "currency": currency,
+            "df": df_date, "dt": dt_date, "mink": MINK_CAMPAIGN,
+        }).one()
+        return _d(imp), _d(mink), _d(adjustment), bool(billed)
 
     def summary(
         self,
@@ -1083,7 +1118,6 @@ class DashboardEngine:
 
         commission_cost            = _d(br["commission_cost"])            # negative
         featuring_commission_cost  = _d(br["featuring_commission_cost"])  # negative
-        ads_cost_nsp               = _d(br["ads_cost"])                   # negative (NSP billing)
         smart_shipping_cost        = _d(br["smart_shipping_cost"])        # negative (Smart flag; legacy fallback by delivery amount)
         smart_forecast_cost        = _d(br["smart_forecast_cost"])        # negative; subset of smart_shipping_cost
         shipping_passthrough_cost  = _d(br["shipping_passthrough_cost"])  # negative (non-Smart flag; not in profit)
@@ -1129,57 +1163,17 @@ class DashboardEngine:
         net_units = max(units - returns_units - neutral_refund_units, 0)
         net_orders_count = max(orders_cnt - neutral_refund_orders_count, 0)
 
-        # ── Ads cost: imported offer Ads + NSP reconciliation ────────────────
-        # Imported offer stats are shown separately. NSP billing is the source
-        # of truth once available, so the NSP line becomes the signed difference
-        # needed to reconcile imported Ads to the billing total.
-        # When search is active, ads_cost is already 0 from billing (account-level excluded above)
-        # and imported ads are account-level too — skip the lookup and keep 0.
         if search:
-            ads_cost = Decimal("0")
-            ads_imported_cost = Decimal("0")
-            ads_nsp_adjustment = Decimal("0")
+            ads_imported_cost = ads_mink_cost = ads_nsp_adjustment = Decimal("0")
             ads_cost_source = "billing"
         else:
-            imported_ads_sql_params: dict = {
-                "aid": account_id,
-                "df": df_date,
-                "dt": dt_date,
-                "tenant_id": self.tenant_id,
-            }
-            if account_id:
-                imported_ads_sql = text("""
-                    SELECT COALESCE(SUM(cost), 0) AS imported_cost
-                    FROM allegro_ads_imports
-                    WHERE tenant_id = :tenant_id
-                      AND account_id = :aid
-                      AND ad_date BETWEEN :df AND :dt
-                """)
-            else:
-                imported_ads_sql = text("""
-                    SELECT COALESCE(SUM(cost), 0) AS imported_cost
-                    FROM allegro_ads_imports
-                    WHERE tenant_id = :tenant_id
-                      AND ad_date BETWEEN :df AND :dt
-                """)
-                imported_ads_sql_params = {"df": df_date, "dt": dt_date, "tenant_id": self.tenant_id}
-            imported_ads_row = self.db.execute(imported_ads_sql, imported_ads_sql_params).mappings().one()
-            imported_ads_cost = _d(imported_ads_row["imported_cost"])  # positive magnitude
-            billing_ads_cost = abs(ads_cost_nsp)
-            ads_imported_cost = imported_ads_cost
-
-            if imported_ads_cost > 0 and billing_ads_cost > 0:
-                ads_nsp_adjustment = billing_ads_cost - imported_ads_cost
-                ads_cost = -billing_ads_cost
-                ads_cost_source = "mixed"
-            elif imported_ads_cost > 0:
-                ads_nsp_adjustment = Decimal("0")
-                ads_cost = -imported_ads_cost
-                ads_cost_source = "imported"
-            else:
-                ads_nsp_adjustment = billing_ads_cost
-                ads_cost = ads_cost_nsp  # already negative from billing_raw
-                ads_cost_source = "billing"
+            ads_imported_cost, ads_mink_cost, ads_nsp_adjustment, billed = self._ads_totals(
+                account_id, df_date, dt_date, currency
+            )
+            ads_cost_source = "billing"
+            if ads_imported_cost or ads_mink_cost:
+                ads_cost_source = "mixed" if billed else "imported"
+        ads_cost = -(ads_imported_cost + ads_mink_cost + ads_nsp_adjustment)
 
         # The zero-knowledge vault keeps purchase costs on the client side.
         # Backend still returns revenue and Allegro cost components, while COGS
@@ -1219,6 +1213,7 @@ class DashboardEngine:
             featuring_commission_cost=_s(abs(featuring_commission_cost)),
             ads_cost=_s(abs(ads_cost)),
             ads_imported_cost=_s(ads_imported_cost),
+            ads_mink_cost=_s(ads_mink_cost),
             ads_nsp_adjustment_cost=_s(ads_nsp_adjustment),
             smart_shipping_cost=_s(abs(smart_shipping_cost)),
             smart_forecast_cost=_s(abs(smart_forecast_cost)),
@@ -1320,34 +1315,17 @@ class DashboardEngine:
         total_acct = _d(acct_totals["total"])  # for proportional allocation
 
         # ── Per-offer imported ads costs ────────────────────────────────────
-        # Fetch SUM(cost) per offer_id from allegro_ads_imports for the period.
-        # Used in per-product loop: if imported cost exists for an offer, use it; else proportional NSP.
-        _ads_import_acct = f"AND account_id = {account_id}" if account_id else ""
-        ads_import_sql = text(f"""
-            SELECT offer_id, SUM(cost) AS imported_cost
+        _, _, total_ads_nsp_adjustment, _ = self._ads_totals(account_id, df_date, dt_date, currency)
+        ad_rows = self.db.execute(text("""
+            SELECT offer_id, SUM(cost), SUM(cost) FILTER (WHERE campaign_name = :mink)
             FROM allegro_ads_imports
-            WHERE ad_date BETWEEN :df_date AND :dt_date
-              AND tenant_id = :tenant_id
-              {_ads_import_acct}
+            WHERE tenant_id = :tenant AND (:aid IS NULL OR account_id = :aid)
+              AND ad_date BETWEEN :df AND :dt AND :currency = 'PLN'
             GROUP BY offer_id
-        """)
-        ads_import_rows = self.db.execute(ads_import_sql, {
-            "df_date": df_date,
-            "dt_date": dt_date,
-            "tenant_id": self.tenant_id,
-        }).mappings().all()
-        # offer_id → positive Decimal cost
-        offer_imported_ads: dict[str, Decimal] = {r["offer_id"]: _d(r["imported_cost"]) for r in ads_import_rows}
-
-        # Total imported ads cost (account-level) — used to decide COALESCE strategy
-        total_imported_ads = sum(offer_imported_ads.values(), Decimal("0"))
-        total_billing_ads = abs(_d(acct_totals["ads_cost"]))
-        if total_imported_ads > 0 and total_billing_ads > 0:
-            total_ads_nsp_adjustment = total_billing_ads - total_imported_ads
-        elif total_imported_ads > 0:
-            total_ads_nsp_adjustment = Decimal("0")
-        else:
-            total_ads_nsp_adjustment = total_billing_ads
+        """), {"tenant": self.tenant_id, "aid": account_id, "df": df_date,
+               "dt": dt_date, "currency": currency, "mink": MINK_CAMPAIGN}).all()
+        offer_imported_ads = {oid: _d(total) for oid, total, mink in ad_rows}
+        offer_mink_ads = {oid: _d(mink) for oid, total, mink in ad_rows}
 
         # Fetch sku → list of offer_ids mapping. Ended offers can disappear from
         # offers_cache, so fall back to the SKU most often seen in historical
@@ -1690,6 +1668,7 @@ class DashboardEngine:
                 (offer_imported_ads.get(oid, Decimal("0")) for oid in sku_offer_ids),
                 Decimal("0"),
             )
+            sku_mink_ads = sum((offer_mink_ads.get(oid, Decimal("0")) for oid in sku_offer_ids), Decimal("0"))
             sku_ads_nsp_adjustment = total_ads_nsp_adjustment * share
             ads_alloc = -(sku_imported_ads + sku_ads_nsp_adjustment)
 
@@ -1742,7 +1721,8 @@ class DashboardEngine:
                 commission_cost=_s(abs(commission_cost)),
                 featuring_commission_cost=_s(abs(featuring_commission_cost)),
                 ads_cost=_s(abs(ads_alloc)),
-                ads_imported_cost=_s(sku_imported_ads),
+                ads_imported_cost=_s(sku_imported_ads - sku_mink_ads),
+                ads_mink_cost=_s(sku_mink_ads),
                 ads_nsp_adjustment_cost=_s(sku_ads_nsp_adjustment),
                 smart_shipping_cost=_s(abs(smart_shipping_cost)),
                 smart_forecast_cost=_s(abs(smart_forecast_cost)),
@@ -2054,39 +2034,23 @@ class DashboardEngine:
                 SELECT sku, offer_id
                 FROM historical_offer_skus
             )
-            SELECT COALESCE(SUM(ai.cost), 0) AS imported_cost
+            SELECT COALESCE(SUM(ai.cost), 0) AS imported_cost,
+                   SUM(ai.cost) FILTER (WHERE ai.campaign_name = :mink) AS mink_cost
             FROM allegro_ads_imports ai
             JOIN offer_skus os ON os.offer_id = ai.offer_id
-            WHERE os.sku = :sku
+            WHERE os.sku = :sku AND :currency = 'PLN'
               AND ai.tenant_id = :tenant_id
               AND ai.ad_date BETWEEN :df_date AND :dt_date
               {_detail_ads_acct}
         """)
         detail_imported_row = self.db.execute(
             detail_ads_import_sql,
-            {"sku": sku_key, "df_date": df_date, "dt_date": dt_date, "tenant_id": self.tenant_id},
+            {"sku": sku_key, "df_date": df_date, "dt_date": dt_date, "tenant_id": self.tenant_id,
+             "currency": currency, "mink": MINK_CAMPAIGN},
         ).mappings().one()
-        detail_imported_ads = _d(detail_imported_row["imported_cost"])  # positive magnitude
-
-        _det_acct_check = f"AND account_id = {account_id}" if account_id else ""
-        acct_imported_total_row = self.db.execute(
-            text(f"""
-                SELECT COALESCE(SUM(cost), 0) AS total
-                FROM allegro_ads_imports
-                WHERE ad_date BETWEEN :df_date AND :dt_date
-                  AND tenant_id = :tenant_id
-                  {_det_acct_check}
-            """),
-            {"df_date": df_date, "dt_date": dt_date, "tenant_id": self.tenant_id},
-        ).mappings().one()
-        detail_total_imported_ads = _d(acct_imported_total_row["total"])
-        detail_billing_ads = abs(_d(acct["ads_cost"]))
-        if detail_total_imported_ads > 0 and detail_billing_ads > 0:
-            detail_nsp_adjustment_total = detail_billing_ads - detail_total_imported_ads
-        elif detail_total_imported_ads > 0:
-            detail_nsp_adjustment_total = Decimal("0")
-        else:
-            detail_nsp_adjustment_total = detail_billing_ads
+        detail_imported_ads = _d(detail_imported_row["imported_cost"])
+        detail_mink_ads = _d(detail_imported_row["mink_cost"])
+        _, _, detail_nsp_adjustment_total, _ = self._ads_totals(account_id, df_date, dt_date, currency)
         detail_nsp_adjustment = detail_nsp_adjustment_total * share
         ads_alloc = -(detail_imported_ads + detail_nsp_adjustment)
 
@@ -2145,7 +2109,8 @@ class DashboardEngine:
             commission_cost=_s(abs(commission_cost)),
             featuring_commission_cost=_s(abs(featuring_commission_cost)),
             ads_cost=_s(abs(ads_alloc)),
-            ads_imported_cost=_s(detail_imported_ads),
+            ads_imported_cost=_s(detail_imported_ads - detail_mink_ads),
+            ads_mink_cost=_s(detail_mink_ads),
             ads_nsp_adjustment_cost=_s(detail_nsp_adjustment),
             smart_shipping_cost=_s(abs(smart_shipping_cost)),
             smart_forecast_cost=_s(abs(smart_forecast_cost)),
