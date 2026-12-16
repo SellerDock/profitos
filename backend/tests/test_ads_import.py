@@ -283,6 +283,47 @@ def test_parse_gross_cost_column_with_currency_suffix_and_whitespace():
     assert records[0]["cost"] == Decimal("24.60")
 
 
+@pytest.mark.parametrize("extension", ["csv", "xlsx"])
+def test_parse_daily_ads_range(extension):
+    from app.api.ads_import import _parse_rows_from_csv, _parse_rows_from_xlsx, _rows_to_records
+
+    headers = [
+        "Numer klikniętej oferty", "Koszt netto (PLN)", "Koszt brutto (PLN)",
+        "CPC netto (PLN)", "CPC brutto (PLN)", "ROAS (widok netto) (PLN)",
+        "ROAS (widok brutto) (PLN)", "Wartość sprzedaży (PLN)",
+        "Początek okresu", "Koniec okresu",
+    ]
+    values = ["123", "10", "12.30", "1", "1.23", "6", "5", "61.50", "2026-10-08", "2026-10-08"]
+    if extension == "xlsx":
+        wb = openpyxl.Workbook()
+        wb.active.append(headers)
+        wb.active.append(values)
+        buf = io.BytesIO()
+        wb.save(buf)
+        rows = _parse_rows_from_xlsx(buf.getvalue())
+    else:
+        rows = _parse_rows_from_csv((",".join(headers) + "\n" + ",".join(values)).encode())
+
+    records, _ = _rows_to_records(rows, 1, f"ads.{extension}", {"123"})
+    record, = records
+    assert record["ad_date"] == date(2026, 10, 8)
+    assert record["cost"] == Decimal("12.30")
+    assert record["cpc"] == Decimal("1.23")
+    assert record["roas"] == Decimal("5")
+    assert record["sales_value"] == Decimal("61.50")
+
+
+@pytest.mark.parametrize("end", ["2026-10-09", "2026-10-07", "", "invalid", None])
+def test_skip_non_daily_ads_range(end):
+    from app.api.ads_import import _rows_to_records
+
+    row = {"Numer klikniętej oferty": "123", "Początek okresu": "2026-10-08", "Koszt brutto": "12"}
+    if end is not None:
+        row["Koniec okresu"] = end
+    records, _ = _rows_to_records([row], 1, "ads.xlsx", {"123"})
+    assert records == []
+
+
 def test_unmatched_offer_logged_but_imported():
     """Offer_id not in offers_cache is still imported; it appears in unmatched_offers list."""
     from app.api.ads_import import _parse_rows_from_csv, _rows_to_records

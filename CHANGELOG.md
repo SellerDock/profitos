@@ -4,6 +4,12 @@ Format opiera się na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
 ## [Niewydane]
 
+## [1.6.1] – 2026-12-16
+
+### Poprawiono
+
+- Import Allegro Ads z XLSX i CSV rozpoznaje raporty dzienne z kolumnami „Początek okresu” i „Koniec okresu” oraz starsze raporty z kolumną „Okres”. Odczytuje też nowe kolumny CPC brutto, ROAS brutto i wartości sprzedaży. Pomija zakresy wielodniowe.
+
 ## [1.6.0] – 2026-12-13
 
 ### Dodano

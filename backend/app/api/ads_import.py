@@ -204,7 +204,7 @@ def _rows_to_records(
         offer_id = row.get("Numer klikniętej oferty", "").strip()
         campaign_name = row.get("Nazwa kampanii", "").strip()
         ad_group = row.get("Nazwa grupy reklam", "").strip()
-        period_str = row.get("Okres", "").strip()
+        period_str = row.get("Okres") or row.get("Początek okresu", "")
 
         # Skip completely empty rows
         if not offer_id and not period_str:
@@ -212,21 +212,28 @@ def _rows_to_records(
 
         try:
             ad_date = _parse_date(period_str)
+            # A range total cannot be assigned to a single day.
+            if "Początek okresu" in row or "Koniec okresu" in row:
+                start = _parse_date(row.get("Początek okresu", ""))
+                end = _parse_date(row.get("Koniec okresu", ""))
+                if not start == end == ad_date:
+                    logger.warning("Skipping non-daily or inconsistent Ads period: %s to %s", start, end)
+                    continue
         except ValueError as e:
             logger.warning("Skipping row with unparseable date '%s': %s", period_str, e)
             continue
 
         try:
             cost = _first_decimal(row, "Koszt brutto", "Koszt brutto PLN", "Koszt(PLN)")
-            cpc = _parse_decimal(row.get("CPC(PLN)", "0"))
+            cpc = _first_decimal(row, "CPC brutto (PLN)", "CPC(PLN)")
             ctr_raw = row.get("CTR", "0")
             ctr = _parse_decimal(ctr_raw) / Decimal("100") if "%" in ctr_raw else _parse_decimal(ctr_raw)
-            roas = _parse_decimal(row.get("ROAS(PLN)", "0"))
+            roas = _first_decimal(row, "ROAS (widok brutto) (PLN)", "ROAS(PLN)")
             impressions = _parse_int(row.get("Wyświetlenia", "0"))
             clicks = _parse_int(row.get("Kliknięcia", "0"))
             interest = _parse_int(row.get("Zainteresowanie", "0"))
             units_sold = _parse_int(row.get("Liczba sprzedanych sztuk", "0"))
-            sales_value = _parse_decimal(row.get("Wartość sprzedaży(PLN)", "0"))
+            sales_value = _first_decimal(row, "Wartość sprzedaży(PLN)")
         except ValueError as e:
             raise ValueError(f"Wiersz {row_index}: {e}") from e
 
