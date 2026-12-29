@@ -159,6 +159,18 @@ _COMPARISON_PERIODS = (
 WARSAW = ZoneInfo("Europe/Warsaw")
 
 
+def _cache_period_end(date_to: datetime) -> str:
+    """Stable cache-key form of a period end.
+
+    current_month and the "same time yesterday" comparisons end at the current
+    moment, so an exact timestamp would never hit the cache. Round those down to
+    five minutes; the TTL is shorter, so entries are not served any longer. The
+    "open" marker keeps them apart from periods ending exactly on that boundary.
+    """
+    bucket = date_to.replace(minute=date_to.minute - date_to.minute % 5, second=0, microsecond=0)
+    return bucket.isoformat() if bucket == date_to else f"{bucket.isoformat()}/open"
+
+
 def _cache_key(scope: TenantScope, method: str, account_id: Optional[int], currency: str, period: Period, search: Optional[str] = None) -> tuple:
     """Cache key isolating results per tenant/account/method/period/currency/search.
 
@@ -171,7 +183,7 @@ def _cache_key(scope: TenantScope, method: str, account_id: Optional[int], curre
         account_id,
         currency,
         period.date_from.isoformat(),
-        period.date_to.isoformat(),
+        _cache_period_end(period.date_to),
         search or None,
     )
 

@@ -154,6 +154,67 @@ _ADS_IN             = _sql_in(_ADS)
 _SMART_IN           = _sql_in(_SMART_SHIPPING)
 _SMART_FORECAST_IN  = _sql_in(("SMART",))
 _BILLING_LOCAL_DATE_SQL = "((b.occurred_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date"
+
+
+def _utc_day_range(column: str, df: str = ":df_date", dt: str = ":dt_date") -> str:
+    """Index-friendly form of "Warsaw-local date of `column` BETWEEN df AND dt"."""
+    def midnight(day: str) -> str:
+        return f"((({day})::timestamp AT TIME ZONE 'Europe/Warsaw') AT TIME ZONE 'UTC')"
+    return f"({column} >= {midnight(f'({df})::date')} AND {column} < {midnight(f'({dt})::date + 1')})"
+
+
+# effective_date of a billing row is always one of: the order's purchase date,
+# ads_service_date or the billing date. Collect every row for which any of them
+# falls in the period (a superset), so that the attribution CTEs below work on
+# the requested period instead of the tenant's whole history. The exact
+# effective_date filters stay in the aggregates.
+# Applied to billing_raw directly (not through a CTE): the planner has no column
+# statistics for a CTE scan, estimates one row and picks quadratic nested loops.
+_PERIOD_BILLING_IDS = f"""(
+                  SELECT b1.id FROM billing_raw b1
+                  WHERE b1.tenant_id = :tenant_id AND {_utc_day_range('b1.occurred_at')}
+                  UNION
+                  SELECT b2.id FROM billing_raw b2
+                  WHERE b2.tenant_id = :tenant_id AND b2.ads_service_date BETWEEN :df_date AND :dt_date
+                  UNION
+                  SELECT b3.id FROM billing_raw b3
+                  JOIN orders_raw o3 ON o3.order_id = b3.order_id
+                  WHERE b3.tenant_id = :tenant_id AND o3.tenant_id = :tenant_id
+                    AND {_utc_day_range('o3.bought_at')}
+              )"""
+# For long periods most of the history qualifies anyway and collecting the ids
+# costs more than it saves, so the CTEs then read the whole tenant history.
+_PERIOD_SCOPE_MAX_DAYS = 14
+
+
+@dataclass(frozen=True)
+class _PeriodScope:
+    """SQL fragments narrowing the attribution CTEs to the requested period."""
+    cte: str = ""
+    orders: str = ""
+    orders_o: str = ""
+    billing: str = ""
+
+
+_NO_PERIOD_SCOPE = _PeriodScope()
+_NARROW_PERIOD_SCOPE = _PeriodScope(
+    cte=f"""scoped_orders AS MATERIALIZED (
+            SELECT DISTINCT sb.order_id FROM billing_raw sb
+            WHERE sb.tenant_id = :tenant_id AND sb.order_id IS NOT NULL
+              AND sb.id IN {_PERIOD_BILLING_IDS}
+        ),
+        """,
+    orders="AND order_id IN (SELECT order_id FROM scoped_orders)",
+    orders_o="AND o.order_id IN (SELECT order_id FROM scoped_orders)",
+    billing=f"AND b.id IN {_PERIOD_BILLING_IDS}",
+)
+
+
+def _period_scope(df_date: date, dt_date: date) -> _PeriodScope:
+    days = (dt_date - df_date).days + 1
+    return _NARROW_PERIOD_SCOPE if days <= _PERIOD_SCOPE_MAX_DAYS else _NO_PERIOD_SCOPE
+
+
 _ADS_OR_BILLING_DATE_SQL = (
     f"CASE WHEN b.type IN {_ADS_IN} AND b.ads_service_date IS NOT NULL "
     f"THEN b.ads_service_date ELSE {_BILLING_LOCAL_DATE_SQL} END"
@@ -251,7 +312,7 @@ def _commission_refund_exclusion_sql(alias: str, account_id: int | None, per_sku
               AND cr.order_id = {alias}.order_id
               {account_filter}
               AND (ro.currency = :currency OR ro.currency IS NULL)
-              AND ((ro.bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date BETWEEN :df_date AND :dt_date
+              AND {_utc_day_range('ro.bought_at')}
               {sku_filter}
         )
     )"""
@@ -710,7 +771,8 @@ class DashboardEngine:
                 FROM billing_raw b
                 WHERE b.tenant_id = :tenant AND (:aid IS NULL OR b.account_id = :aid)
                   AND b.currency = :currency AND b.type = 'NSP'
-                  AND COALESCE(b.ads_service_date, {_BILLING_LOCAL_DATE_SQL}) BETWEEN :df AND :dt
+                  AND (b.ads_service_date BETWEEN :df AND :dt
+                       OR (b.ads_service_date IS NULL AND {_utc_day_range('b.occurred_at', ':df', ':dt')}))
                 GROUP BY 1, 2
             )
             SELECT SUM(imp), SUM(mink),
@@ -822,14 +884,19 @@ class DashboardEngine:
         else:
             billing_search_filter = ""
 
+        # Convert UTC period boundaries to Warsaw local dates for the effective_date filter
+        df_date, dt_date = _period_to_local_dates(period)
+        scope = _period_scope(df_date, dt_date)
+
         if account_id:
             billing_sql = text(f"""
-                WITH order_dates AS (
+                WITH {scope.cte}order_dates AS (
                     SELECT order_id,
                            MIN(((bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date) AS order_date
                     FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
                       AND currency = :currency
                       AND status = 'READY_FOR_PROCESSING'
                     GROUP BY order_id
@@ -839,6 +906,7 @@ class DashboardEngine:
                     FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
                     GROUP BY order_id
                 ),
                 order_currencies AS (
@@ -846,6 +914,7 @@ class DashboardEngine:
                     FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
                     GROUP BY order_id
                 ),
                 attributed_billing AS (
@@ -862,6 +931,7 @@ class DashboardEngine:
                     LEFT JOIN order_delivery odel ON odel.order_id = b.order_id
                     LEFT JOIN order_currencies o_cur ON o_cur.order_id = b.order_id
                     WHERE b.tenant_id = :tenant_id
+                      {scope.billing}
                       AND b.account_id = {account_id}
                       AND b.type NOT IN {_EXCL_IN}
                       AND b.currency = :currency
@@ -909,15 +979,17 @@ class DashboardEngine:
             COALESCE(SUM(ABS(amount)) FILTER (WHERE effective_date BETWEEN :df_date AND :dt_date AND (type IN {_SUC_IN} OR type IN {_FSF_IN} OR type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE} OR type IN {_FEATURING_IN} OR type IN {_COINS_IN} OR type IN {_CAMPAIGN_COST_IN} OR type IN {_PROTECT_IN} OR type IN {_LOCAL_IN} OR type IN {_SUBSCRIPTION_IN} OR type IN {_FULFIL_IN} OR (type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN}))), 0) AS billing_vat_weight,
             COALESCE(SUM(ABS(amount)) FILTER (WHERE effective_date BETWEEN :df_date AND :dt_date AND (type IN {_SUC_IN} OR type IN {_FSF_IN} OR type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE} OR type IN {_FEATURING_IN} OR type IN {_COINS_IN} OR type IN {_CAMPAIGN_COST_IN} OR type IN {_PROTECT_IN} OR type IN {_LOCAL_IN} OR type IN {_SUBSCRIPTION_IN} OR type IN {_FULFIL_IN} OR (type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN})) AND tax_percentage IS NULL AND tax_annotation IS NULL), 0) AS billing_vat_default_weight
                 FROM attributed_billing
+                WHERE effective_date BETWEEN :df_date AND :dt_date
             """)
         else:
             billing_sql = text(f"""
-                WITH order_dates AS (
+                WITH {scope.cte}order_dates AS (
                     SELECT order_id,
                            MIN(((bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date) AS order_date
                     FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
                       AND currency = :currency
                       AND status = 'READY_FOR_PROCESSING'
                     GROUP BY order_id
@@ -927,6 +999,7 @@ class DashboardEngine:
                     FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
                     GROUP BY order_id
                 ),
                 order_currencies AS (
@@ -934,6 +1007,7 @@ class DashboardEngine:
                     FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
                     GROUP BY order_id
                 ),
                 attributed_billing AS (
@@ -950,6 +1024,7 @@ class DashboardEngine:
                     LEFT JOIN order_delivery odel ON odel.order_id = b.order_id
                     LEFT JOIN order_currencies o_cur ON o_cur.order_id = b.order_id
                     WHERE b.tenant_id = :tenant_id
+                      {scope.billing}
                       AND b.type NOT IN {_EXCL_IN}
                       AND b.currency = :currency
                       AND (b.order_id IS NULL OR b.type NOT IN {_ATTRIBUTED_BY_ORDER_IN} OR od.order_id IS NOT NULL)
@@ -996,10 +1071,8 @@ class DashboardEngine:
             COALESCE(SUM(ABS(amount)) FILTER (WHERE effective_date BETWEEN :df_date AND :dt_date AND (type IN {_SUC_IN} OR type IN {_FSF_IN} OR type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE} OR type IN {_FEATURING_IN} OR type IN {_COINS_IN} OR type IN {_CAMPAIGN_COST_IN} OR type IN {_PROTECT_IN} OR type IN {_LOCAL_IN} OR type IN {_SUBSCRIPTION_IN} OR type IN {_FULFIL_IN} OR (type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN}))), 0) AS billing_vat_weight,
             COALESCE(SUM(ABS(amount)) FILTER (WHERE effective_date BETWEEN :df_date AND :dt_date AND (type IN {_SUC_IN} OR type IN {_FSF_IN} OR type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE} OR type IN {_FEATURING_IN} OR type IN {_COINS_IN} OR type IN {_CAMPAIGN_COST_IN} OR type IN {_PROTECT_IN} OR type IN {_LOCAL_IN} OR type IN {_SUBSCRIPTION_IN} OR type IN {_FULFIL_IN} OR (type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN})) AND tax_percentage IS NULL AND tax_annotation IS NULL), 0) AS billing_vat_default_weight
                 FROM attributed_billing
+                WHERE effective_date BETWEEN :df_date AND :dt_date
             """)
-
-        # Convert UTC period boundaries to Warsaw local dates for the effective_date filter
-        df_date, dt_date = _period_to_local_dates(period)
 
         billing_params: dict = {
             "df_date": df_date,
@@ -1009,26 +1082,27 @@ class DashboardEngine:
         }
         if search and search_skus:
             billing_params["search_skus"] = list(search_skus)
-        br = self.db.execute(billing_sql, billing_params).mappings().one()
-        # Reuse the same attributed rows and filters as the summary aggregate.
-        billing_cte = str(billing_sql).rsplit("\n                SELECT\n", 1)[0]
-        unknown_sql = text(billing_cte + f"""
-            SELECT type FROM attributed_billing
-            WHERE type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN}
-              AND effective_date BETWEEN :df_date AND :dt_date
-            GROUP BY type HAVING SUM(amount) <> 0 ORDER BY type
-        """)
-        unknown_billing_types = list(self.db.execute(unknown_sql, billing_params).scalars())
-
+        # The totals, the unknown codes and the delivery result read the same
+        # attributed rows, so they share one statement and one materialized CTE.
+        billing_cte, billing_totals = str(billing_sql).rsplit("\n                SELECT\n", 1)
+        unknown_types = f"""ARRAY(
+                SELECT type FROM attributed_billing
+                WHERE type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN}
+                  AND effective_date BETWEEN :df_date AND :dt_date
+                GROUP BY type HAVING SUM(amount) <> 0 ORDER BY type
+            )::text[] AS unknown_billing_types"""
         # Delivery belongs to the account, never to an individual SKU.
-        delivery_paid = delivery_cost = delivery_cost_net = Decimal("0")
+        delivery_ctes = delivery_join = ""
+        delivery_columns = "0 AS delivery_paid, 0 AS delivery_cost, 0 AS delivery_cost_net"
         if not search:
-            delivery_sql = text(billing_cte + f"""
+            delivery_columns = "delivery.paid AS delivery_paid, delivery.cost AS delivery_cost, delivery.cost_net AS delivery_cost_net"
+            delivery_ctes = f"""
                 , delivery_sold_orders AS (
                     SELECT order_id
                     FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
                       AND status = 'READY_FOR_PROCESSING'
                       AND fulfillment_status IS DISTINCT FROM 'CANCELLED'
                     GROUP BY order_id
@@ -1041,6 +1115,9 @@ class DashboardEngine:
                       AND status IN ('SUCCESS', 'PARTIAL')
                     GROUP BY order_id
                 )
+            """
+            delivery_join = f"""
+            CROSS JOIN (
                 -- Buyer payment counts only for real sales (same rule as revenue),
                 -- minus delivery money refunded to the buyer. Billing credits keep
                 -- their sign, so a net refund of carrier fees lowers the cost.
@@ -1063,11 +1140,18 @@ class DashboardEngine:
                       AND ab.effective_date BETWEEN :df_date AND :dt_date
                     GROUP BY ab.account_id, ab.order_id
                 ) delivery_orders
-            """)
-            delivery_row = self.db.execute(delivery_sql, billing_params).mappings().one()
-            delivery_paid = _d(delivery_row["paid"])
-            delivery_cost = _d(delivery_row["cost"])
-            delivery_cost_net = _d(delivery_row["cost_net"])
+            ) delivery"""
+        br = self.db.execute(text(f"""{billing_cte}{delivery_ctes}
+            SELECT totals.*, {unknown_types}, {delivery_columns}
+            FROM (
+                SELECT
+{billing_totals}
+            ) totals{delivery_join}
+        """), billing_params).mappings().one()
+        unknown_billing_types = list(br["unknown_billing_types"])
+        delivery_paid = _d(br["delivery_paid"])
+        delivery_cost = _d(br["delivery_cost"])
+        delivery_cost_net = _d(br["delivery_cost_net"])
         delivery_paid_net = _gross_to_net_23(delivery_paid)
 
         if search:
@@ -1305,7 +1389,7 @@ class DashboardEngine:
         _ACCT_LEVEL_IN = _sql_in(
             _ADS + _PROTECT + _LOCAL + _SUBSCRIPTION + _FULFILLMENT
         )
-        acct_bill_sql = _build_attributed_acct_billing_sql(account_id, _ACCT_LEVEL_IN)
+        acct_bill_sql = _build_attributed_acct_billing_sql(account_id, _ACCT_LEVEL_IN, _period_scope(df_date, dt_date))
         acct_totals = self.db.execute(acct_bill_sql, {
             "df_date": df_date,
             "dt_date": dt_date,
@@ -1378,7 +1462,7 @@ class DashboardEngine:
         # ── Per-SKU aggregation ─────────────────────────────────────────────
         # Per-offer billing codes (SUC, FSF, COINS, PRICE_ADJUST, REFUND, FULFILLMENT)
         # are attributed to order dates via the CTE.
-        sku_bill_sql = _build_attributed_sku_billing_sql(account_id)
+        sku_bill_sql = _build_attributed_sku_billing_sql(account_id, _period_scope(df_date, dt_date))
         sku_bill_rows = self.db.execute(sku_bill_sql, {
             "df_date": df_date,
             "dt_date": dt_date,
@@ -1539,6 +1623,17 @@ class DashboardEngine:
             billing_only_name_filter = self._search_sku_filter("sm.sku_key", search_skus) if search else ""
             alias_billing_account_clause = f"AND oc.account_id = {account_id}" if account_id else ""
             billing_only_sql = text(f"""
+                WITH last_prices AS MATERIALIZED (
+                    SELECT DISTINCT ON (trim(o.sku)) trim(o.sku) AS sku, o.unit_price
+                    FROM orders_raw o
+                    WHERE o.tenant_id = :tenant_id
+                      AND o.status = 'READY_FOR_PROCESSING'
+                      AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
+                      AND trim(o.sku) = ANY(:billing_only_skus)
+                      AND (o.currency = :currency OR o.currency IS NULL)
+                      {acct_filter}
+                    ORDER BY trim(o.sku), o.bought_at DESC NULLS LAST, o.id DESC
+                )
                 SELECT
                     sm.id AS sku_id,
                     sm.sku_key,
@@ -1560,19 +1655,7 @@ class DashboardEngine:
                       ELSE '1'
                     END AS cost_multiplier,
                     COALESCE(
-                        (
-                            SELECT o.unit_price
-                            FROM orders_raw o
-                            WHERE o.tenant_id = :tenant_id
-                              AND o.status = 'READY_FOR_PROCESSING'
-                              AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
-                              AND o.sku IS NOT NULL
-                              AND trim(o.sku) = sm.sku_key
-                              AND (o.currency = :currency OR o.currency IS NULL)
-                              {acct_filter}
-                            ORDER BY o.bought_at DESC NULLS LAST, o.id DESC
-                            LIMIT 1
-                        ),
+                        (SELECT lp.unit_price FROM last_prices lp WHERE lp.sku = sm.sku_key),
                         (SELECT MAX(price) FROM offers_cache WHERE tenant_id = :tenant_id AND sku = sm.sku_key),
                         0
                     ) AS sell_price,
@@ -1883,7 +1966,7 @@ class DashboardEngine:
 
         # ── Per-offer billing for this SKU (with order-date attribution) ────
         # Find the offer_id(s) for this SKU
-        sku_bill_sql = _build_attributed_sku_detail_billing_sql(account_id)
+        sku_bill_sql = _build_attributed_sku_detail_billing_sql(account_id, _period_scope(df_date, dt_date))
         br = self.db.execute(sku_bill_sql, {
             "df_date": df_date,
             "dt_date": dt_date,
@@ -1932,7 +2015,7 @@ class DashboardEngine:
         _ACCT_LEVEL_IN = _sql_in(
             _ADS + _PROTECT + _LOCAL + _SUBSCRIPTION + _FULFILLMENT
         )
-        acct_bill_sql = _build_attributed_acct_billing_sql(account_id, _ACCT_LEVEL_IN)
+        acct_bill_sql = _build_attributed_acct_billing_sql(account_id, _ACCT_LEVEL_IN, _period_scope(df_date, dt_date))
         acct = self.db.execute(acct_bill_sql, {
             "df_date": df_date,
             "dt_date": dt_date,
@@ -2172,7 +2255,7 @@ def _period_to_local_dates(period: Period) -> tuple[date, date]:
     return df_date, dt_date
 
 
-def _build_attributed_acct_billing_sql(account_id: int | None, type_in: str) -> text:
+def _build_attributed_acct_billing_sql(account_id: int | None, type_in: str, scope: _PeriodScope = _NO_PERIOD_SCOPE) -> text:
     """
     Build SQL for account-level (no offer_id) billing aggregation using order-date attribution.
     Returns one row with total and per-category breakdowns.
@@ -2182,12 +2265,13 @@ def _build_attributed_acct_billing_sql(account_id: int | None, type_in: str) -> 
     """
     acct_where = f"AND b.account_id = {account_id}" if account_id else ""
     return text(f"""
-        WITH order_dates AS (
+        WITH {scope.cte}order_dates AS (
             SELECT order_id,
                    MIN(((bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date) AS order_date
             FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
               AND currency = :currency
               AND status = 'READY_FOR_PROCESSING'
             GROUP BY order_id
@@ -2197,6 +2281,7 @@ def _build_attributed_acct_billing_sql(account_id: int | None, type_in: str) -> 
             FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
             GROUP BY order_id
         ),
         order_currencies AS (
@@ -2204,6 +2289,7 @@ def _build_attributed_acct_billing_sql(account_id: int | None, type_in: str) -> 
             FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
             GROUP BY order_id
         ),
         attributed_billing AS (
@@ -2219,6 +2305,7 @@ def _build_attributed_acct_billing_sql(account_id: int | None, type_in: str) -> 
             LEFT JOIN order_delivery odel ON odel.order_id = b.order_id
             LEFT JOIN order_currencies o_cur ON o_cur.order_id = b.order_id
             WHERE (b.offer_id IS NULL OR b.type IN {_FEATURING_IN} OR (b.type NOT IN {_ALL_KNOWN_IN} AND b.type NOT IN {_EXCL_IN}))
+              {scope.billing}
               AND b.tenant_id = :tenant_id
               AND (b.type IN {type_in} OR (b.type NOT IN {_ALL_KNOWN_IN} AND b.type NOT IN {_EXCL_IN}))
               AND b.currency = :currency
@@ -2255,10 +2342,11 @@ def _build_attributed_acct_billing_sql(account_id: int | None, type_in: str) -> 
             COALESCE(SUM(ABS(amount)) FILTER (WHERE effective_date BETWEEN :df_date AND :dt_date AND (type IN {_SUC_IN} OR type IN {_FSF_IN} OR type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE} OR type IN {_FEATURING_IN} OR type IN {_COINS_IN} OR type IN {_CAMPAIGN_COST_IN} OR type IN {_PROTECT_IN} OR type IN {_LOCAL_IN} OR type IN {_SUBSCRIPTION_IN} OR type IN {_FULFIL_IN} OR (type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN}))), 0) AS billing_vat_weight,
             COALESCE(SUM(ABS(amount)) FILTER (WHERE effective_date BETWEEN :df_date AND :dt_date AND (type IN {_SUC_IN} OR type IN {_FSF_IN} OR type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE} OR type IN {_FEATURING_IN} OR type IN {_COINS_IN} OR type IN {_CAMPAIGN_COST_IN} OR type IN {_PROTECT_IN} OR type IN {_LOCAL_IN} OR type IN {_SUBSCRIPTION_IN} OR type IN {_FULFIL_IN} OR (type NOT IN {_ALL_KNOWN_IN} AND type NOT IN {_EXCL_IN})) AND tax_percentage IS NULL AND tax_annotation IS NULL), 0) AS billing_vat_default_weight
         FROM attributed_billing
+        WHERE effective_date BETWEEN :df_date AND :dt_date
     """)
 
 
-def _build_attributed_sku_billing_sql(account_id: int | None) -> text:
+def _build_attributed_sku_billing_sql(account_id: int | None, scope: _PeriodScope = _NO_PERIOD_SCOPE) -> text:
     """
     Build SQL to aggregate SKU-attributable billing codes, grouped by SKU.
 
@@ -2273,12 +2361,13 @@ def _build_attributed_sku_billing_sql(account_id: int | None) -> text:
     acct_where = f"AND b.account_id = {account_id}" if account_id else ""
     acct_where_orders = f"AND account_id = {account_id}" if account_id else ""
     return text(f"""
-        WITH order_dates AS (
+        WITH {scope.cte}order_dates AS (
             SELECT order_id,
                    MIN(((bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date) AS order_date
             FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
               {acct_where_orders}
               AND currency = :currency
               AND status = 'READY_FOR_PROCESSING'
@@ -2289,6 +2378,7 @@ def _build_attributed_sku_billing_sql(account_id: int | None) -> text:
             FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
               {acct_where_orders}
             GROUP BY order_id
         ),
@@ -2297,6 +2387,7 @@ def _build_attributed_sku_billing_sql(account_id: int | None) -> text:
             FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
               {acct_where_orders}
             GROUP BY order_id
         ),
@@ -2331,6 +2422,7 @@ def _build_attributed_sku_billing_sql(account_id: int | None) -> text:
             FROM orders_raw o
                     WHERE o.tenant_id = :tenant_id
                       AND o.order_id IS NOT NULL
+                      {scope.orders_o}
               AND o.sku IS NOT NULL
               {acct_where_orders}
               AND o.status = 'READY_FOR_PROCESSING'
@@ -2348,6 +2440,7 @@ def _build_attributed_sku_billing_sql(account_id: int | None) -> text:
             FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
               AND offer_id IS NOT NULL
               AND sku IS NOT NULL
               {acct_where_orders}
@@ -2384,6 +2477,7 @@ def _build_attributed_sku_billing_sql(account_id: int | None) -> text:
             LEFT JOIN order_lines ol ON ol.order_id = b.order_id AND b.offer_id IS NULL
             LEFT JOIN order_totals ot ON ot.order_id = ol.order_id
             WHERE b.tenant_id = :tenant_id
+              {scope.billing}
               AND b.type NOT IN {_EXCL_IN}
               AND b.currency = :currency
               AND (b.order_id IS NULL OR b.type NOT IN {_ATTRIBUTED_BY_ORDER_IN} OR od.order_id IS NOT NULL)
@@ -2416,11 +2510,12 @@ def _build_attributed_sku_billing_sql(account_id: int | None) -> text:
             COALESCE(SUM(ABS(b.allocated_amount)) FILTER (WHERE b.effective_date BETWEEN :df_date AND :dt_date AND (b.type IN {_SUC_IN} OR b.type IN {_FSF_IN} OR b.type IN {_ADS_IN} OR {_SMART_SHIPPING_WHERE_B} OR b.type IN {_FEATURING_IN} OR b.type IN {_COINS_IN} OR b.type IN {_CAMPAIGN_COST_IN} OR b.type IN {_PROTECT_IN} OR b.type IN {_LOCAL_IN} OR b.type IN {_SUBSCRIPTION_IN} OR b.type IN {_FULFIL_IN} OR (b.type NOT IN {_ALL_KNOWN_IN} AND b.type NOT IN {_EXCL_IN})) AND b.tax_percentage IS NULL AND b.tax_annotation IS NULL), 0) AS billing_vat_default_weight
         FROM attributed_billing b
         WHERE b.sku IS NOT NULL
+          AND b.effective_date BETWEEN :df_date AND :dt_date
         GROUP BY b.sku
     """)
 
 
-def _build_attributed_sku_detail_billing_sql(account_id: int | None) -> text:
+def _build_attributed_sku_detail_billing_sql(account_id: int | None, scope: _PeriodScope = _NO_PERIOD_SCOPE) -> text:
     """
     Build SQL to aggregate SKU-attributable billing codes for a single SKU.
     Requires :currency, :df_date, :dt_date, :sku bind parameters at execute time.
@@ -2429,12 +2524,13 @@ def _build_attributed_sku_detail_billing_sql(account_id: int | None) -> text:
     acct_where = f"AND b.account_id = {account_id}" if account_id else ""
     acct_where_orders = f"AND account_id = {account_id}" if account_id else ""
     return text(f"""
-        WITH order_dates AS (
+        WITH {scope.cte}order_dates AS (
             SELECT order_id,
                    MIN(((bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date) AS order_date
             FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
               {acct_where_orders}
               AND currency = :currency
               AND status = 'READY_FOR_PROCESSING'
@@ -2445,6 +2541,7 @@ def _build_attributed_sku_detail_billing_sql(account_id: int | None) -> text:
             FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
               {acct_where_orders}
             GROUP BY order_id
         ),
@@ -2453,6 +2550,7 @@ def _build_attributed_sku_detail_billing_sql(account_id: int | None) -> text:
             FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
               {acct_where_orders}
             GROUP BY order_id
         ),
@@ -2487,6 +2585,7 @@ def _build_attributed_sku_detail_billing_sql(account_id: int | None) -> text:
             FROM orders_raw o
                     WHERE o.tenant_id = :tenant_id
                       AND o.order_id IS NOT NULL
+                      {scope.orders_o}
               AND o.sku IS NOT NULL
               {acct_where_orders}
               AND o.status = 'READY_FOR_PROCESSING'
@@ -2504,6 +2603,7 @@ def _build_attributed_sku_detail_billing_sql(account_id: int | None) -> text:
             FROM orders_raw
                     WHERE tenant_id = :tenant_id
                       AND order_id IS NOT NULL
+                      {scope.orders}
               AND offer_id IS NOT NULL
               AND sku IS NOT NULL
               {acct_where_orders}
@@ -2540,6 +2640,7 @@ def _build_attributed_sku_detail_billing_sql(account_id: int | None) -> text:
             LEFT JOIN order_lines ol ON ol.order_id = b.order_id AND b.offer_id IS NULL
             LEFT JOIN order_totals ot ON ot.order_id = ol.order_id
             WHERE b.tenant_id = :tenant_id
+              {scope.billing}
               AND b.type NOT IN {_EXCL_IN}
               AND b.currency = :currency
               AND (b.order_id IS NULL OR b.type NOT IN {_ATTRIBUTED_BY_ORDER_IN} OR od.order_id IS NOT NULL)
@@ -2595,7 +2696,7 @@ def _neutral_full_refund_orders_ctes(account_id: int | None) -> str:
               AND o.status = 'READY_FOR_PROCESSING'
               AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
               AND (o.currency = :currency OR o.currency IS NULL)
-              AND ((o.bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date BETWEEN :df_date AND :dt_date
+              AND {_utc_day_range('o.bought_at')}
               {acct_where_orders}
         ),
         order_totals AS (
@@ -2753,7 +2854,7 @@ def _build_customer_returns_summary_sql(account_id: int | None) -> text:
                   AND o.fulfillment_status IS DISTINCT FROM 'CANCELLED'
                   AND o.offer_id IS NOT NULL
                   AND (o.currency = :currency OR o.currency IS NULL)
-                  AND ((o.bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date BETWEEN :df_date AND :dt_date
+                  AND {_utc_day_range('o.bought_at')}
                   {acct_where_orders}
             ) om ON om.order_id = cr.order_id AND om.offer_id = cri.offer_id
             LEFT JOIN sku_masters sm ON sm.sku_key = om.sku AND sm.tenant_id = :tenant_id
@@ -2793,7 +2894,7 @@ def _build_customer_returns_per_sku_sql(account_id: int | None) -> text:
               AND o.sku IS NOT NULL
               {acct_where_orders}
               AND (o.currency = :currency OR o.currency IS NULL)
-              AND ((o.bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date BETWEEN :df_date AND :dt_date
+              AND {_utc_day_range('o.bought_at')}
         )
         SELECT
             osm.sku,
@@ -2831,7 +2932,7 @@ def _build_payment_refunds_for_returns_summary_sql(account_id: int | None) -> te
             WHERE o.order_id IS NOT NULL
               AND o.tenant_id = :tenant_id
               AND (o.currency = :currency OR o.currency IS NULL)
-              AND ((o.bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date BETWEEN :df_date AND :dt_date
+              AND {_utc_day_range('o.bought_at')}
               {acct_where_orders}
         ),
         approved_return_orders AS (
@@ -2849,7 +2950,7 @@ def _build_payment_refunds_for_returns_summary_sql(account_id: int | None) -> te
             WHERE o.line_item_id IS NOT NULL
               AND o.tenant_id = :tenant_id
               AND (o.currency = :currency OR o.currency IS NULL)
-              AND ((o.bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date BETWEEN :df_date AND :dt_date
+              AND {_utc_day_range('o.bought_at')}
               {acct_where_orders}
         ),
         refund_order_map AS (
@@ -2957,7 +3058,7 @@ def _build_payment_refunds_for_returns_per_sku_sql(account_id: int | None) -> te
           {acct_where_refunds}
           {acct_where_orders}
           AND (o.currency = :currency OR o.currency IS NULL)
-          AND ((o.bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date BETWEEN :df_date AND :dt_date
+          AND {_utc_day_range('o.bought_at')}
           AND o.sku IS NOT NULL
         GROUP BY trim(o.sku)
     """)
@@ -2983,7 +3084,7 @@ def _build_returns_allegro_refunds_summary_sql(account_id: int | None) -> text:
             WHERE o.order_id IS NOT NULL
               AND o.tenant_id = :tenant_id
               AND (o.currency = :currency OR o.currency IS NULL)
-              AND ((o.bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date BETWEEN :df_date AND :dt_date
+              AND {_utc_day_range('o.bought_at')}
               {acct_where_orders}
         )
         SELECT COALESCE(SUM(b.amount), 0) AS commission_refunds_amount
@@ -3022,7 +3123,7 @@ def _build_returns_allegro_refunds_per_sku_sql(account_id: int | None) -> text:
               AND o.offer_id IS NOT NULL
               AND o.sku IS NOT NULL
               AND (o.currency = :currency OR o.currency IS NULL)
-              AND ((o.bought_at AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Warsaw')::date BETWEEN :df_date AND :dt_date
+              AND {_utc_day_range('o.bought_at')}
               {acct_where_orders}
         )
         SELECT

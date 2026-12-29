@@ -4,6 +4,14 @@ Format opiera się na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
 ## [Niewydane]
 
+## [1.7.1] – 2026-12-29
+
+### Poprawiono
+
+- Dashboard ładuje się szybciej: dla okresów do 14 dni (także wykres dzienny) zapytania czytają tylko dane z wybranego okresu, a podsumowanie liczy się jednym zapytaniem zamiast trzech. Wyniki bez zmian.
+- Bieżący miesiąc i porównania do tej samej godziny korzystają z pamięci podręcznej.
+- Kompilacja JIT PostgreSQL jest wyłączona dla połączeń aplikacji, bo trwała wielokrotnie dłużej niż same zapytania.
+
 ## [1.7.0] – 2026-12-16
 
 ### Dodano
