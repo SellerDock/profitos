@@ -14,6 +14,14 @@ Zrzuty ekranu dodamy później.
 
 Instrukcja instalacji własnej instancji znajduje się w [deploy/selfhosted/README.md](deploy/selfhosted/README.md). Dostępny jest również komercyjny hosting na [profitos.pl](https://profitos.pl).
 
+## Integracje
+
+- Allegro (logowanie OAuth).
+- Empik Marketplace (klucz API sprzedawcy).
+- Shopify (aplikacja z Dev Dashboard lub token Admin API).
+
+Jak uzyskać klucze, co jest liczone i jakie są ograniczenia: [docs/integracje.md](docs/integracje.md).
+
 ## Architektura
 
 - Frontend: React i Vite.

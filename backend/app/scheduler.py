@@ -9,7 +9,7 @@ from apscheduler.triggers.cron import CronTrigger
 from app.core.database import SessionLocal
 from app.models.account import Account
 from app.models.billing_profile import TenantBillingProfile, TenantSubscription, TenantUsageNotice
-from app.models.raw_data import CustomerReturnRaw, PaymentRefundRaw
+from app.models.raw_data import CustomerReturnRaw, PaymentRefundRaw, SyncLog
 from app.models.tenant import Tenant
 from app.models.user import User
 from app.services.billing_state import has_paid_plan_acceptance, imports_allowed, trial_ends_at
@@ -42,6 +42,15 @@ def _sync_connected_accounts(default_days: int, force_days: int | None = None, j
                     continue
                 if force_days is not None:
                     days = force_days
+                elif account.channel != "allegro":
+                    has_full_import = (
+                        db.query(SyncLog.id)
+                        .filter(SyncLog.tenant_id == account.tenant_id, SyncLog.account_id == account.id,
+                                SyncLog.error.is_(None), SyncLog.days_fetched >= 90)
+                        .first()
+                        is not None
+                    )
+                    days = default_days if has_full_import else 90
                 else:
                     has_returns_backfill = (
                         db.query(CustomerReturnRaw.customer_return_id)

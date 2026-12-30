@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, Package, User, CheckCircle2, AlertCircle, Lock } from 'lucide-react'
-import { ordersApi, type RecentOrder, type OrderLineItem } from '../api/client'
+import { accountsApi, ordersApi, type RecentOrder, type OrderLineItem, type SalesChannel } from '../api/client'
+import { ChannelBadge } from '../components/ChannelBadge'
 import { useBillingLabels } from '../utils/billingLabels'
 import { useFinancialVault } from '../context/FinancialVaultContext'
 import { useCostBasis } from '../context/CostBasisContext'
@@ -101,7 +102,7 @@ function OrderDetail({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bo
           {/* Costs */}
           <div>
             <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400 mb-2 flex items-center gap-1.5">
-              Koszty Allegro dla zamówienia
+              Koszty platformy dla zamówienia
               <span className="text-slate-600 font-normal normal-case">
                 ({order.exact_match_count}/{order.entries_count} dopasowane dokładnie)
               </span>
@@ -150,7 +151,7 @@ function OrderDetail({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bo
                 <span className="text-amber-300/90 tabular-nums">−{pln(order.cogs)}</span>
               </div>
               <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-800/60">
-                <span className="text-slate-400">Koszty Allegro</span>
+                <span className="text-slate-400">Koszty platformy</span>
                 <span className="text-red-400/90 tabular-nums" title={vatMoney(order.costs_total, { isVatPayer }).title}>
                   {vatMoney(order.costs_total, { net: (order as any).costs_total_net, isVatPayer, sign: 'minus' }).text}
                 </span>
@@ -159,7 +160,7 @@ function OrderDetail({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bo
                 <span className="text-slate-200 font-semibold">{order.refund ? 'Zysk po zwrocie' : profitLabel(isVatPayer)}</span>
                 <span title={order.profit_net == null ? 'Brak kosztu zakupu lub zablokowany sejf' : undefined} className={`font-bold tabular-nums ${profitClass(order.profit_net)}`}>{order.profit_net == null ? (order.refund ? '–' : 'brak kosztu') : pln(order.profit_net)}</span>
               </div>
-              <p className="text-xs text-slate-400">Wynik wstępny – bez reklam i kosztów wspólnych konta. Zwroty uwzględnione, gdy Allegro je rozliczyło. Pełny wynik na dashboardzie.</p>
+              <p className="text-xs text-slate-400">Wynik wstępny – bez reklam i kosztów wspólnych konta. Zwroty uwzględnione, gdy platforma je rozliczyła. Pełny wynik na dashboardzie.</p>
               {(order.margin_pct !== null || order.profit_net === null) && (
                 <div className="flex items-center justify-between px-3 py-1.5 text-slate-500">
                   <span>Marża</span>
@@ -231,7 +232,7 @@ function OrderLineItemCard({ item, isVatPayer }: { item: OrderLineItem; isVatPay
   )
 }
 
-function OrderCard({ order, isVatPayer }: { order: RecentOrder; isVatPayer: boolean }) {
+function OrderCard({ order, channel, isVatPayer }: { order: RecentOrder; channel?: SalesChannel; isVatPayer: boolean }) {
   const totalUnits = order.items.reduce((s, i) => s + i.quantity, 0)
   return (
     <div className="rounded-xl border border-slate-700/60 bg-slate-800/40 p-4">
@@ -239,10 +240,13 @@ function OrderCard({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bool
         <div className="font-mono text-xs text-slate-300 truncate">{order.order_id}</div>
         <div className="text-[11px] text-slate-500">{fDate(order.bought_at)}</div>
         <div className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-400">
-          <User size={10} className="text-slate-500 shrink-0" />
-          <span className="truncate">{order.buyer_login || '–'}</span>
-          <span className="text-slate-600">·</span>
+          {order.buyer_login && <>
+            <User size={10} className="text-slate-500 shrink-0" />
+            <span className="truncate">{order.buyer_login}</span>
+            <span className="text-slate-600">·</span>
+          </>}
           <span className="truncate">{order.account_name || `#${order.account_id}`}</span>
+          {channel && channel !== 'allegro' && <ChannelBadge channel={channel} />}
         </div>
       </div>
 
@@ -260,7 +264,7 @@ function OrderCard({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bool
         </div>
       </div>
 
-      <p className="text-xs text-slate-400 mt-1">Wynik wstępny – bez reklam i kosztów wspólnych konta. Zwroty uwzględnione, gdy Allegro je rozliczyło. Pełny wynik na dashboardzie.</p>
+      <p className="text-xs text-slate-400 mt-1">Wynik wstępny – bez reklam i kosztów wspólnych konta. Zwroty uwzględnione, gdy platforma je rozliczyła. Pełny wynik na dashboardzie.</p>
 
       <div className="mt-3 grid grid-cols-2 gap-3">
         <div>
@@ -287,7 +291,7 @@ function OrderCard({ order, isVatPayer }: { order: RecentOrder; isVatPayer: bool
               <p className="text-slate-300 tabular-nums">{totalUnits}</p>
             </div>
             <div>
-              <p className="text-slate-500">Koszty Allegro</p>
+              <p className="text-slate-500">Koszty platformy</p>
               <p className="text-red-400/90 tabular-nums" title={vatMoney(order.costs_total, { isVatPayer }).title}>
                 {vatMoney(order.costs_total, { net: (order as any).costs_total_net, isVatPayer, sign: 'minus' }).text}
               </p>
@@ -332,6 +336,8 @@ export default function Orders() {
     queryFn: () => ordersApi.recent(limit, undefined, smartOnly),
   })
   const isVatPayer = financialDisplay.showNet
+  const { data: accounts = [] } = useQuery({ queryKey: ['accounts'], queryFn: accountsApi.list })
+  const channelByAccount = new Map(accounts.map(account => [account.id, account.channel]))
 
   useEffect(() => {
     let cancelled = false
@@ -455,7 +461,7 @@ export default function Orders() {
             <p className="text-amber-300/90 text-xl font-bold tabular-nums mt-1">−{pln(String(totals.cogs))}</p>
           </div>
           <div className="rounded-xl border border-slate-700/60 bg-slate-800/40 p-4">
-            <p className="text-slate-400 text-xs">Koszty Allegro</p>
+            <p className="text-slate-400 text-xs">Koszty platform</p>
             <p className="text-red-400/90 text-xl font-bold tabular-nums mt-1">{costPln(totals.costs_total)}</p>
           </div>
           <div className="rounded-xl border border-slate-700/60 bg-slate-800/40 p-4">
@@ -463,7 +469,7 @@ export default function Orders() {
             <p className={`text-xl font-bold tabular-nums mt-1 ${profitClass(String(totals.profit_net))}`}>
               {pln(String(totals.profit_net))}
             </p>
-            <p className="text-xs text-slate-400 mt-1">Wynik wstępny – bez reklam i kosztów wspólnych konta. Zwroty uwzględnione, gdy Allegro je rozliczyło. Pełny wynik na dashboardzie.</p>
+            <p className="text-xs text-slate-400 mt-1">Wynik wstępny – bez reklam i kosztów wspólnych konta. Zwroty uwzględnione, gdy platforma je rozliczyła. Pełny wynik na dashboardzie.</p>
             {totals.missing_orders > 0 && <p className="text-xs text-slate-400 mt-1">Nie obejmuje zamówień bez kosztu zakupu: {totals.missing_orders}</p>}
           </div>
         </div>
@@ -481,7 +487,7 @@ export default function Orders() {
               <th className="text-right px-3 py-2 font-semibold">Szt</th>
               <th className="text-right px-3 py-2 font-semibold">Przychód</th>
               <th className="text-right px-3 py-2 font-semibold">COGS</th>
-              <th className="text-right px-3 py-2 font-semibold">Koszty Allegro</th>
+              <th className="text-right px-3 py-2 font-semibold">Koszty platform</th>
               <th className="text-right px-3 py-2 font-semibold">Koszt Smart</th>
               <th className="text-right px-3 py-2 font-semibold">{profitLabel(isVatPayer)}</th>
               <th className="text-right px-3 py-2 font-semibold">Marża</th>
@@ -525,12 +531,16 @@ export default function Orders() {
                     </td>
                     <td className="px-3 py-2.5 text-slate-300">
                       <div className="flex items-center gap-1.5 text-xs">
-                        <User size={10} className="text-slate-500" />
-                        {o.buyer_login || '–'}
+                        {o.buyer_login
+                          ? <><User size={10} className="text-slate-500" />{o.buyer_login}</>
+                          : <span className="text-slate-500" title="Brak danych kupującego">–</span>}
                       </div>
                       {o.status && <div className="text-[10px] text-slate-500 mt-0.5">{o.status}</div>}
                     </td>
-                    <td className="px-3 py-2.5 text-slate-400 text-xs">{o.account_name || `#${o.account_id}`}</td>
+                    <td className="px-3 py-2.5 text-slate-400 text-xs">
+                      <div>{o.account_name || `#${o.account_id}`}</div>
+                      {(channelByAccount.get(o.account_id) ?? 'allegro') !== 'allegro' && <ChannelBadge channel={channelByAccount.get(o.account_id)} />}
+                    </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-slate-300">{totalUnits}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-white font-medium" title={vatMoney(o.revenue, { isVatPayer }).title}>
                       {vatMoney(o.revenue, { net: (o as any).revenue_net, isVatPayer }).text}
@@ -574,12 +584,12 @@ export default function Orders() {
             Brak zamówień.
           </div>
         ) : displayOrders.map(o => (
-          <OrderCard key={o.order_id} order={o} isVatPayer={isVatPayer} />
+          <OrderCard key={o.order_id} order={o} channel={channelByAccount.get(o.account_id)} isVatPayer={isVatPayer} />
         ))}
       </div>
 
       <p className="text-xs text-slate-500">
-        Koszty Allegro są dopasowane do zamówień poprzez <code className="text-slate-400">order_id</code> (dokładne)
+        Koszty platform są dopasowane do zamówień poprzez <code className="text-slate-400">order_id</code> (dokładne)
         lub – dla danych historycznych – heurystycznie poprzez ofertę i datę (±30 dni, greedy closest-match).
       </p>
     </div>

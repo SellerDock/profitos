@@ -4,6 +4,16 @@ Format opiera się na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
 ## [Niewydane]
 
+### Dodano
+
+- Integracje Empik Marketplace i Shopify: zamówienia, prowizje Empik, opłaty Shopify Payments, zwroty, oferty i stany magazynowe w tych samych widokach co Allegro. Opis: [docs/integracje.md](docs/integracje.md).
+- Klucze Empiku i Shopify są przechowywane w bazie w postaci zaszyfrowanej.
+
+### Zmieniono
+
+- „Prowizja” na dashboardzie obejmuje wszystkie kanały sprzedaży.
+- Aktualizacja wymaga migracji bazy (uruchamia się automatycznie przy starcie w instalacji self-hosted).
+
 ## [1.8.0] – 2026-12-30
 
 ### Dodano

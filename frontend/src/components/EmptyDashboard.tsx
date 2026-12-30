@@ -10,15 +10,15 @@ export function EmptyDashboard() {
         <p className="text-sm font-medium text-indigo-300">Pierwsze kroki</p>
         <h1 className="mt-2 text-3xl font-bold text-white">Witaj w {productName()}</h1>
         <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-300">
-          Ten panel jest pusty, bo konto nie ma jeszcze podpiętego konta Allegro.
+          Ten panel jest pusty, bo nie masz jeszcze podpiętego konta sprzedaży (Allegro, Empik lub Shopify).
           Zacznij od połączenia konta, uruchom synchronizację, a potem skonfiguruj sejf finansowy.
         </p>
       </div>
       <div className="grid gap-4 md:grid-cols-3">
         <Step
           icon={<ArrowRight size={18} />}
-          title="Dodaj konto Allegro"
-          text="Przejdź do ustawień i rozpocznij OAuth dla pierwszego konta sprzedażowego."
+          title="Dodaj konto sprzedaży"
+          text="Przejdź do ustawień i połącz pierwsze konto: Allegro, Empik lub Shopify."
           to="/settings"
           cta="Przejdź do ustawień"
         />
@@ -43,7 +43,7 @@ export function EmptyDashboard() {
           Co zobaczysz po pierwszej synchronizacji
         </div>
         <p className="mt-2 text-sm leading-6 text-slate-300">
-          Pojawią się kafle wyników, tabela SKU, koszty Allegro, reklamy, zwroty i link do ustawienia kosztów zakupu
+          Pojawią się kafle wyników, tabela SKU, koszty platform, reklamy, zwroty i link do ustawienia kosztów zakupu
           w sejfie finansowym. Dane są izolowane między kontami.
         </p>
       </div>

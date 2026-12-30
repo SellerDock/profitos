@@ -272,7 +272,7 @@ function AllegroStockToggle({ row, onChange }: { row: StockRow; onChange: (syncF
         onChange={e => onChange(!e.target.checked)}
         className="h-4 w-4 rounded border-slate-600 bg-slate-800 text-blue-500 focus:ring-blue-500 focus:ring-offset-0"
       />
-      <span className="whitespace-nowrap">Nie pobieraj z Allegro</span>
+      <span className="whitespace-nowrap">Nie pobieraj z ofert</span>
     </label>
   )
 }
@@ -396,7 +396,7 @@ export default function Stock() {
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ['stock'] })
       qc.invalidateQueries({ queryKey: ['products-manage'] })
-      alert(`Oferty pobrane z Allegro: ${data.imported}. Unikalne SKU: ${data.unique_skus}. Nowe karty produktów: ${data.products_added}. Oferty bez SKU: ${data.offers_without_sku}.`)
+      alert(`Pobrane oferty: ${data.imported}. Unikalne SKU: ${data.unique_skus}. Nowe karty produktów: ${data.products_added}. Oferty bez SKU: ${data.offers_without_sku}.`)
     },
   })
 

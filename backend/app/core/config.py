@@ -1,6 +1,7 @@
 import re
 from ipaddress import ip_network
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings
@@ -29,6 +30,27 @@ class Settings(BaseSettings):
         pattern = {"ANALYTICS_GA_ID": r"G-[A-Z0-9]+", "ANALYTICS_AHREFS_KEY": r"[A-Za-z0-9_-]+", "ANALYTICS_ADS_CONVERSION": r"AW-[0-9]+/[A-Za-z0-9_-]+"}[info.field_name]
         if value is not None and not re.fullmatch(pattern, value):
             raise ValueError("Invalid analytics identifier")
+        return value
+
+    # Sales channels. The Empik key is sent to this address, so only https
+    # (or a local test server) is accepted.
+    EMPIK_API_BASE_URL: str = "https://marketplace.empik.com"
+    SHOPIFY_API_VERSION: str = "2026-10"
+
+    @field_validator("EMPIK_API_BASE_URL")
+    @classmethod
+    def validate_empik_url(cls, value: str) -> str:
+        parts = urlsplit(value)
+        local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")
+        if not (local or (parts.scheme == "https" and parts.hostname)) or parts.username or parts.query:
+            raise ValueError("EMPIK_API_BASE_URL musi zaczynać się od https://")
+        return value.rstrip("/")
+
+    @field_validator("SHOPIFY_API_VERSION")
+    @classmethod
+    def validate_shopify_version(cls, value: str) -> str:
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}", value):
+            raise ValueError("SHOPIFY_API_VERSION musi mieć format RRRR-MM")
         return value
 
     APP_ENV: str = "development"

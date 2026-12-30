@@ -13,6 +13,7 @@ from app.models.tenant import Tenant
 from app.schemas.strict import StrictMutationModel
 from app.services.dashboard_cache import clear_tenant
 from app.services.import_service import ImportService
+from app.services.channels.base import ChannelError
 from app.services.stock_aggregation import STOCK_ALIASES_CTE, StockAggregation, allegro_quantities
 
 router = APIRouter(prefix="/stock", tags=["stock"])
@@ -237,10 +238,21 @@ def auto_import_stock(scope: TenantScope = Depends(get_scope)):
         .all()
     )
     service = ImportService(scope.db)
+    results = []
+    failed: list[str] = []
     try:
-        results = [service.sync_offers_only(account.id) for account in accounts]
+        for account in accounts:
+            name = account.name
+            try:
+                results.append(service.sync_offers_only(account.id))
+            except ChannelError as exc:
+                # One unreachable Empik or Shopify shop must not stop the others.
+                scope.db.rollback()
+                failed.append(f"{name}: {exc}")
     finally:
         clear_tenant(scope.tenant_id)
+    if failed:
+        raise HTTPException(502, "Nie udało się pobrać ofert. " + " ".join(failed))
     return {
         "added": sum(result.stock_levels_added for result in results),
         "imported": sum(result.offers for result in results),

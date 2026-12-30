@@ -29,6 +29,8 @@ class AccountRead(AccountBase):
     created_at: datetime
     token_expires_at: datetime | None = None
     is_connected: bool = False
+    channel: str = "allegro"
+    external_account_id: str | None = None
 
     model_config = {"from_attributes": True}
 

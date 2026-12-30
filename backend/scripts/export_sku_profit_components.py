@@ -32,7 +32,7 @@ from sqlalchemy import tuple_
 from app.core.database import SessionLocal
 from app.core.tenant import TenantScope
 from app.models.account import Account
-from app.models.raw_data import SYNC_STAGES, SyncStageStatus
+from app.models.raw_data import SyncStageStatus, channel_sync_stages
 from app.models.sku import EncryptedSkuCost, FinancialVault
 from app.services.dashboard_engine import DashboardEngine, get_custom_period
 
@@ -164,12 +164,16 @@ def _load_completeness(db, tenant_id: int, account_ids: list[int], date_to: date
     ).all()
     by_key = {(status.account_id, status.stage): status for status in statuses}
     end_utc = datetime.combine(date_to + timedelta(days=1), time.min, ZoneInfo("Europe/Warsaw")).astimezone(UTC).replace(tzinfo=None)
+    channels = dict(
+        db.query(Account.id, Account.channel)
+        .filter(Account.tenant_id == tenant_id, Account.id.in_(account_ids))
+    )
     result = {}
     for account_id in account_ids:
         stages = {}
         critical = []
         partial = False
-        for stage in SYNC_STAGES:
+        for stage in channel_sync_stages(channels.get(account_id, "allegro")):
             status = by_key.get((account_id, stage))
             success = status.last_success_at if status else None
             error = status.last_error_at if status else None

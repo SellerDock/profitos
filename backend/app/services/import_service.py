@@ -114,6 +114,7 @@ class SyncResult:
         days_fetched: int,
         synced_at: datetime,
         error: str | None = None,
+        channel: str = "allegro",
     ):
         self.account_id = account_id
         self.account_name = account_name
@@ -123,6 +124,7 @@ class SyncResult:
         self.days_fetched = days_fetched
         self.synced_at = synced_at
         self.error = error
+        self.channel = channel
 
     def to_dict(self) -> dict:
         return {
@@ -134,6 +136,7 @@ class SyncResult:
             "days_fetched": self.days_fetched,
             "synced_at": self.synced_at.isoformat(),
             "error": self.error,
+            "channel": self.channel,
         }
 
 
@@ -146,6 +149,8 @@ class ImportService:
         account = self.db.get(Account, account_id)
         if not account:
             raise ValueError(f"Account {account_id} not found")
+        if _is_channel_account(account):
+            return self._channel_service().sync_account(account, days)
         tenant_id = account.tenant_id
 
         now = _now()
@@ -234,7 +239,14 @@ class ImportService:
         account = self.db.get(Account, account_id)
         if not account:
             raise ValueError(f"Account {account_id} not found")
+        if _is_channel_account(account):
+            return self._channel_service().sync_offers_only(account)
         return self._sync_offers(account.id, account.tenant_id)
+
+    def _channel_service(self):
+        from app.services.channel_import import ChannelImportService  # imports this module
+
+        return ChannelImportService(self)
 
     def _sync_orders(self, account_id: int, tenant_id: int, date_from: str, date_to: str) -> int:
         observed_at = _now()
@@ -736,7 +748,10 @@ class ImportService:
         return len(rows)
 
     def _sync_offers(self, account_id: int, tenant_id: int) -> OfferSyncResult:
-        rows = self.allegro.get_all_offers(account_id)
+        return self._store_offers(account_id, tenant_id, self.allegro.get_all_offers(account_id))
+
+    def _store_offers(self, account_id: int, tenant_id: int, rows: list[dict]) -> OfferSyncResult:
+        """Replace the account's offer snapshot, then create products and update stock."""
         sku_by_offer = {row["offer_id"]: _normalize_sku(row["sku"]) for row in rows}
         # Product cards are created only from active offers; ended and draft offers are
         # kept in offers_cache but must not flood the catalog (owner decision 2026-12-01).
@@ -887,6 +902,11 @@ class ImportService:
         missing = _WATCH_CODES - fetched_ids
         if missing:
             logger.info("BILLING TYPE still not in Allegro response: %s", sorted(missing))
+
+
+def _is_channel_account(account: Account) -> bool:
+    """True for accounts handled by ChannelImportService instead of Allegro."""
+    return account.channel in ("empik", "shopify")
 
 
 def _parse_dt(value: str | None) -> datetime | None:

@@ -3,7 +3,7 @@ import type { AccountSyncStatus } from '../api/client'
 import { syncHealthMessage } from './syncHealth'
 
 function account(overrides: Partial<AccountSyncStatus> = {}): AccountSyncStatus {
-  return { account_id: 1, account_name: 'Konto', color: '#000000', is_connected: true, last_sync: null,
+  return { account_id: 1, account_name: 'Konto', color: '#000000', channel: 'allegro', is_connected: true, last_sync: null,
     last_success_at: '2026-01-01T10:00:00', last_error_at: null, last_error: null,
     health: 'ok', imports_paused: false, ...overrides }
 }

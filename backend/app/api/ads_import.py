@@ -277,6 +277,8 @@ def upload_ads_import(
     """Upload Allegro Ads stats file (CSV or XLSX) and import per-offer per-day costs."""
     account = scope.db.get(Account, account_id)
     scope.assert_owns(account)
+    if getattr(account, "channel", "allegro") != "allegro":
+        raise HTTPException(status_code=400, detail="Import reklam dotyczy tylko kont Allegro.")
     if not account.access_token:
         raise HTTPException(status_code=400, detail="Najpierw połącz właściwe konto Allegro, a potem wgraj plik reklam.")
 
@@ -380,6 +382,8 @@ def list_ads_imports(
     """Return summary of imported date ranges grouped by filename and import session."""
     account = scope.db.get(Account, account_id)
     scope.assert_owns(account)
+    if getattr(account, "channel", "allegro") != "allegro":
+        raise HTTPException(status_code=400, detail="Import reklam dotyczy tylko kont Allegro.")
 
     rows = scope.db.execute(
         text("""
@@ -423,6 +427,8 @@ def delete_ads_import(
     """Delete imported ads data for a date range (for re-import)."""
     account = scope.db.get(Account, account_id)
     scope.assert_owns(account)
+    if getattr(account, "channel", "allegro") != "allegro":
+        raise HTTPException(status_code=400, detail="Import reklam dotyczy tylko kont Allegro.")
 
     try:
         df = date.fromisoformat(date_from)

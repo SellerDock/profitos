@@ -73,8 +73,11 @@ export function buildApiUrl(path: string): string {
 }
 
 // ── Accounts ──────────────────────────────────────────────────────────────────
+export type SalesChannel = 'allegro' | 'empik' | 'shopify'
+
 export interface Account {
   id: number; name: string; allegro_client_id: string
+  channel: SalesChannel; external_account_id: string | null
   color: string; created_at: string
   token_expires_at: string | null; is_connected: boolean
 }
@@ -86,6 +89,24 @@ export const accountsApi = {
   create: (data: AccountCreate) => api.post<Account>('/accounts/', data).then(r => r.data),
   disconnect: (id: number) => api.post(`/accounts/${id}/disconnect`),
   delete: (id: number) => api.delete(`/accounts/${id}`),
+}
+
+export interface ChannelConnectResult {
+  account: Account; currency: string; warnings: string[]
+}
+export interface EmpikConnectPayload {
+  api_key: string; name?: string; color?: string; account_id?: number
+}
+// Exactly one credential mode: access_token, or client_id together with client_secret.
+export interface ShopifyConnectPayload {
+  shop: string; access_token?: string; client_id?: string; client_secret?: string
+  name?: string; color?: string; account_id?: number
+}
+export const channelsApi = {
+  connectEmpik: (data: EmpikConnectPayload) =>
+    api.post<ChannelConnectResult>('/channels/empik/connect', data).then(r => r.data),
+  connectShopify: (data: ShopifyConnectPayload) =>
+    api.post<ChannelConnectResult>('/channels/shopify/connect', data).then(r => r.data),
 }
 
 export interface AppSettings {
@@ -848,7 +869,7 @@ export const ordersApi = {
 
 // ── Import ────────────────────────────────────────────────────────────────────
 export interface SyncResult {
-  account_id: number; account_name: string
+  account_id: number; account_name: string; channel: SalesChannel
   orders_count: number; billing_count: number; offers_count: number
   days_fetched: number; synced_at: string; error: string | null
 }
@@ -857,7 +878,7 @@ export interface LastSync {
   orders_count: number; billing_count: number; offers_count: number; error: string | null
 }
 export interface AccountSyncStatus {
-  account_id: number; account_name: string; color: string
+  account_id: number; account_name: string; color: string; channel: SalesChannel
   is_connected: boolean; last_sync: LastSync | null
   last_success_at: string | null; last_error_at: string | null; last_error: string | null
   health: 'ok' | 'stale' | 'error' | 'never' | 'paused'; imports_paused: boolean

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from app.core.tenant import TenantScope, get_scope
 from app.models.account import Account
 from app.models.sku import SkuAlias
@@ -35,7 +35,10 @@ def get_account(account_id: int, scope: TenantScope = Depends(get_scope)):
 def update_account(account_id: int, data: AccountUpdate, scope: TenantScope = Depends(get_scope)):
     account = scope.db.get(Account, account_id)
     scope.assert_owns(account)
-    for field, value in data.model_dump(exclude_unset=True).items():
+    changes = data.model_dump(exclude_unset=True)
+    if account.channel != "allegro" and any(field.startswith("allegro_") for field in changes):
+        raise HTTPException(400, "To konto nie jest kontem Allegro.")
+    for field, value in changes.items():
         setattr(account, field, value)
     scope.db.commit()
     clear_tenant(scope.tenant_id)
@@ -66,6 +69,7 @@ def disconnect_account(account_id: int, scope: TenantScope = Depends(get_scope))
         Account.access_token: None,
         Account.refresh_token: None,
         Account.token_expires_at: None,
+        Account.api_credentials: None,
     })
     scope.db.commit()
     clear_tenant(scope.tenant_id)

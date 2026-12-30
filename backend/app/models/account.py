@@ -10,6 +10,7 @@ class Account(Base):
         Index("ix_accounts_tenant", "tenant_id"),
         Index("ix_accounts_tenant_allegro_user_id", "tenant_id", "allegro_user_id"),
         UniqueConstraint("tenant_id", "allegro_user_id", name="uq_accounts_tenant_allegro_user_id"),
+        UniqueConstraint("tenant_id", "channel", "external_account_id", name="uq_accounts_tenant_channel_external"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -23,6 +24,13 @@ class Account(Base):
     access_token: Mapped[str | None] = mapped_column(Text)
     refresh_token: Mapped[str | None] = mapped_column(Text)
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Sales channel: "allegro", "empik" or "shopify".
+    channel: Mapped[str] = mapped_column(String(16), nullable=False, default="allegro", server_default="allegro")
+    # Empik shop_id or Shopify *.myshopify.com domain; NULL for Allegro.
+    external_account_id: Mapped[str | None] = mapped_column(String(128))
+    # Encrypted JSON (Shopify client id and secret). For non-Allegro channels
+    # access_token is encrypted too (app/core/secret_box.py).
+    api_credentials: Mapped[str | None] = mapped_column(Text)
 
 
 class AllegroAccountClaim(Base):

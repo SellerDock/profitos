@@ -34,7 +34,7 @@ PROFITOS_DOMAIN=localhost
 
 Aktualizacja: najpierw wykonaj kopię bazy, następnie uruchom `git pull && docker compose up -d --build`. Migracje wykonują się automatycznie przy starcie backendu.
 
-Kopia bazy zawiera jawne tokeny OAuth Allegro, sekrety TOTP i sesje. Koszty Financial Vault są zaszyfrowane. Przechowuj kopię zaszyfrowaną, z uprawnieniami 600, poza serwerem i regularnie testuj jej odtworzenie. Zachowaj również bezpieczną kopię `.env`, w tym `SECRET_KEY`, potrzebnego do odtworzenia instalacji.
+Kopia bazy zawiera jawne tokeny OAuth Allegro, zaszyfrowane klucze Empik i Shopify, sekrety TOTP i sesje. Koszty Financial Vault są zaszyfrowane. Przechowuj kopię zaszyfrowaną, z uprawnieniami 600, poza serwerem i regularnie testuj jej odtworzenie. Zachowaj również bezpieczną kopię `.env`, w tym `SECRET_KEY`, potrzebnego do odtworzenia instalacji.
 
 Kopia bazy (podstaw nazwę użytkownika i bazy z `.env`):
 

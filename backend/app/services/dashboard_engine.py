@@ -2,7 +2,8 @@
 Dashboard Engine — computes P&L summary and per-SKU breakdown for a given period.
 
 Billing type classification (canonical taxonomy — each code appears in exactly one group):
-  _SUC               = ("SUC",)                                  commission_cost
+  _SUC               = ("SUC","EMPIK_COMMISSION",
+                        "SHOPIFY_PAYMENTS_FEE")                  commission_cost (all sales channels)
   _FSF               = ("FSF",)                                  featuring_commission_cost
   _ADS               = ("NSP",)                                  ads_cost (daily campaign fee, no order_id)
   _SMART_SHIPPING    = ("HB4","HLB","HXO","ORB","DPB","DXP",
@@ -64,7 +65,7 @@ SUPPORTED_PERIOD_KEYS = (
 
 # ── Billing type sets ──────────────────────────────────────────────────────────
 
-_SUC            = ("SUC",)
+_SUC            = ("SUC", "EMPIK_COMMISSION", "SHOPIFY_PAYMENTS_FEE")
 _FSF            = ("FSF",)
 _ADS            = ("NSP",)
 _SMART_SHIPPING = ("SMART", "HB4", "HLB", "HXO", "ORB", "DPB", "DXP", "DHR", "DPA", "HB9", "XOR")
