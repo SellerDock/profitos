@@ -4,6 +4,16 @@ Format opiera się na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
 ## [Niewydane]
 
+## [1.8.1] – 2026-12-30
+
+### Dodano
+
+- Publiczne strony ProfitOS są dostępne dla wyszukiwarek wraz z opisami, mapą witryny i danymi aplikacji.
+
+### Zmieniono
+
+- Instalacje na własnym serwerze i panel aplikacji wysyłają nagłówek `noindex`, dzięki czemu nie pojawiają się w wynikach wyszukiwania.
+
 ## [1.8.0] – 2026-12-30
 
 ### Dodano

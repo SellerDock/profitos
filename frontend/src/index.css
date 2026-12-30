@@ -2117,3 +2117,6 @@ html.theme-skarbiec body {
   background-color: var(--k-accent) !important;
   color: var(--k-bg) !important;
 }
+
+/* Prerender pozostaje widoczny do zakończenia ładowania sesji. */
+#prerender + #root { visibility: hidden; position: absolute; inset: 0; }

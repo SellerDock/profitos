@@ -22,6 +22,6 @@ export function appUrl(path = '/'): string {
   const base = (brand?.app_url ?? window.location.origin).replace(/\/$/, '')
   return `${base}${path.startsWith('/') ? path : `/${path}`}`
 }
-export function isAppHost(hostname = window.location.hostname): boolean {
+export function isAppHost(hostname = typeof window === 'undefined' ? new URL(brand?.public_site_url ?? 'http://localhost').hostname : window.location.hostname): boolean {
   return brand?.app_url ? hostname === new URL(brand.app_url).hostname : true
 }
