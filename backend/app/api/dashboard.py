@@ -7,7 +7,9 @@ import calendar
 
 from app.core.tenant import TenantScope, get_scope
 from app.models.account import Account
-from app.services.dashboard_cache import cached_call
+from app.services.dashboard_cache import (
+    DEFAULT_TTL_SECONDS, LIVE_TTL_SECONDS, PAST_TTL_SECONDS, cached_call, clear_tenant,
+)
 from app.services.dashboard_engine import DashboardEngine, Period, SUPPORTED_PERIOD_KEYS, get_period, get_custom_period
 
 # Polish labels for Allegro billing type codes (frontend-side mapping mirrored here for debug)
@@ -156,19 +158,28 @@ _COMPARISON_PERIODS = (
     "last_7d", "last_14d", "last_30d", "last_90d",
     "current_month", "last_month", "previous_month", "ytd",
 )
+_CUT_AT_NOW = ("today", "current_month")
 WARSAW = ZoneInfo("Europe/Warsaw")
+
+
+def _as_warsaw(utc_naive: datetime) -> datetime:
+    return utc_naive.replace(tzinfo=timezone.utc).astimezone(WARSAW)
 
 
 def _cache_period_end(date_to: datetime) -> str:
     """Stable cache-key form of a period end.
 
-    current_month and the "same time yesterday" comparisons end at the current
-    moment, so an exact timestamp would never hit the cache. Round those down to
-    five minutes; the TTL is shorter, so entries are not served any longer. The
-    "open" marker keeps them apart from periods ending exactly on that boundary.
+    current_month ends at the current moment, so an exact timestamp would never
+    hit the cache. All such ends of one Warsaw day share one entry; the "open"
+    marker keeps it apart from periods ending exactly at midnight.
     """
-    bucket = date_to.replace(minute=date_to.minute - date_to.minute % 5, second=0, microsecond=0)
-    return bucket.isoformat() if bucket == date_to else f"{bucket.isoformat()}/open"
+    local = _as_warsaw(date_to)
+    return date_to.isoformat() if local.time() == time.min else f"{local.date().isoformat()}/open"
+
+
+def _is_live(period: Period) -> bool:
+    """True when the period includes the current Warsaw day."""
+    return _as_warsaw(period.date_to) > datetime.combine(datetime.now(WARSAW).date(), time.min, tzinfo=WARSAW)
 
 
 def _cache_key(scope: TenantScope, method: str, account_id: Optional[int], currency: str, period: Period, search: Optional[str] = None) -> tuple:
@@ -185,6 +196,58 @@ def _cache_key(scope: TenantScope, method: str, account_id: Optional[int], curre
         period.date_from.isoformat(),
         _cache_period_end(period.date_to),
         search or None,
+    )
+
+
+def _cached(key: tuple, compute, *, live: bool, search: Optional[str], force: bool):
+    if search:
+        ttl = DEFAULT_TTL_SECONDS
+    else:
+        ttl = LIVE_TTL_SECONDS if live else PAST_TTL_SECONDS
+    return cached_call(key, compute, ttl, live=live, force=force)
+
+
+# The endpoints and the background warmer share these functions, so a warmed
+# result always has exactly the key a request asks for.
+
+def cached_summary(scope: TenantScope, period: Period, account_id=None, currency="PLN", search=None, *, engine=None, force=False) -> dict:
+    result = _cached(
+        _cache_key(scope, "summary", account_id, currency, period, search),
+        lambda: (engine or DashboardEngine(scope)).summary(period, account_id, currency, search=search or None).to_dict(),
+        live=_is_live(period), search=search, force=force,
+    )
+    # One day can be asked for as "yesterday" and by its date; both share an entry.
+    return {**result, "period_label": period.label}
+
+
+def cached_products(scope: TenantScope, period: Period, account_id=None, currency="PLN", search=None, *, force=False) -> list[dict]:
+    return _cached(
+        _cache_key(scope, "products", account_id, currency, period, search),
+        lambda: [r.to_dict() for r in DashboardEngine(scope).products(period, account_id, search, currency)],
+        live=_is_live(period), search=search, force=force,
+    )
+
+
+def cached_comparison(scope: TenantScope, period_key: str, account_id=None, currency="PLN", search=None, *, engine=None, force=False) -> dict:
+    now_local = datetime.now(WARSAW)
+    period, label = _comparison_period_for(period_key, now_local)
+
+    def _result(summary: dict) -> dict:
+        return {
+            "comparison_label": label,
+            "comparison_revenue_gross": summary.get("revenue_gross", "0.00"),
+            "comparison_revenue_net": summary.get("revenue_net", "0.00"),
+        }
+
+    if period_key not in _CUT_AT_NOW:
+        return _result(cached_summary(scope, period, account_id, currency, search, engine=engine, force=force))
+    # These end at the current time of day, which is also in the label, so the
+    # label is stored together with the amounts it describes.
+    key = (scope.tenant_id, f"comparison:{period_key}", account_id, currency, now_local.date().isoformat(), "open", search or None)
+    return _cached(
+        key,
+        lambda: _result((engine or DashboardEngine(scope)).summary(period, account_id, currency, search=search or None).to_dict()),
+        live=True, search=search, force=force,
     )
 
 
@@ -368,8 +431,7 @@ def dashboard_summary(
 ):
     p = _resolve_period(period, date_from, date_to)
     _assert_account_if_present(scope, account_id)
-    key = _cache_key(scope, "summary", account_id, currency, p, search)
-    return cached_call(key, lambda: DashboardEngine(scope).summary(p, account_id, currency, search=search or None).to_dict())
+    return cached_summary(scope, p, account_id, currency, search)
 
 
 @router.get("/summary/all")
@@ -384,12 +446,7 @@ def dashboard_summary_all(
     _assert_account_if_present(scope, account_id)
     requested_periods = _requested_periods(periods, _VALID_PERIODS, "dashboard")
     engine = DashboardEngine(scope)
-    result = {}
-    for k in requested_periods:
-        p = get_period(k)
-        key = _cache_key(scope, "summary", account_id, currency, p, search)
-        result[k] = cached_call(key, lambda p=p: engine.summary(p, account_id, currency, search=search or None).to_dict())
-    return result
+    return {k: cached_summary(scope, get_period(k), account_id, currency, search, engine=engine) for k in requested_periods}
 
 
 @router.get("/summary/comparisons")
@@ -403,21 +460,7 @@ def dashboard_summary_comparisons(
     _assert_account_if_present(scope, account_id)
     requested_periods = _requested_periods(periods, _COMPARISON_PERIODS, "comparison")
     engine = DashboardEngine(scope)
-    now_local = datetime.now(timezone.utc).astimezone(WARSAW)
-    result = {}
-    for k in requested_periods:
-        compare_period, compare_label = _comparison_period_for(k, now_local)
-        cache_key = _cache_key(scope, "summary", account_id, currency, compare_period, search)
-        compare_summary = cached_call(
-            cache_key,
-            lambda compare_period=compare_period: engine.summary(compare_period, account_id, currency, search=search or None).to_dict(),
-        )
-        result[k] = {
-            "comparison_label": compare_label,
-            "comparison_revenue_gross": compare_summary.get("revenue_gross", "0.00"),
-            "comparison_revenue_net": compare_summary.get("revenue_net", "0.00"),
-        }
-    return result
+    return {k: cached_comparison(scope, k, account_id, currency, search, engine=engine) for k in requested_periods}
 
 
 @router.get("/summary/daily")
@@ -445,12 +488,7 @@ def dashboard_summary_daily(
     current = start
     while current <= end:
         key = current.isoformat()
-        period = get_custom_period(key, key)
-        cache_key = _cache_key(scope, "summary", account_id, currency, period, search)
-        result[key] = cached_call(
-            cache_key,
-            lambda period=period: engine.summary(period, account_id, currency, search=search or None).to_dict(),
-        )
+        result[key] = cached_summary(scope, get_custom_period(key, key), account_id, currency, search, engine=engine)
         current += timedelta(days=1)
     return result
 
@@ -473,10 +511,10 @@ def dashboard_product_detail(
         return detail.to_dict() if detail else None
 
     key = _cache_key(scope, f"product_detail:{sku_key}", account_id, currency, p)
-    detail_dict = cached_call(key, _compute)
+    detail_dict = _cached(key, _compute, live=_is_live(p), search=None, force=False)
     if not detail_dict:
         raise HTTPException(404, f"SKU '{sku_key}' not found")
-    return detail_dict
+    return {**detail_dict, "period_label": p.label}
 
 
 @router.get("/products")
@@ -491,5 +529,10 @@ def dashboard_products(
 ):
     p = _resolve_period(period, date_from, date_to)
     _assert_account_if_present(scope, account_id)
-    key = _cache_key(scope, "products", account_id, currency, p, search)
-    return cached_call(key, lambda: [r.to_dict() for r in DashboardEngine(scope).products(p, account_id, search, currency)])
+    return cached_products(scope, p, account_id, currency, search)
+
+
+@router.post("/refresh", status_code=204)
+def dashboard_refresh(scope: TenantScope = Depends(get_scope)):
+    """Drop this company's cached results, so the next requests recompute them."""
+    clear_tenant(scope.tenant_id)

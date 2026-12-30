@@ -32,6 +32,7 @@ from app.core.database import SessionLocal
 from app.core.log_filters import AdsCostMaskingFilter, TenantContextLogger, install_tenant_log_record_factory
 from app.core.security import extract_bearer_token, is_public_path, is_valid_api_token
 from app.core.tenant_context import current_tenant_id
+from app.services import dashboard_warmer
 from app.services.bootstrap import assert_single_tenant
 
 logger = logging.getLogger("apos")
@@ -62,6 +63,13 @@ def check_deployment_database():
         return
     with SessionLocal() as db:
         assert_single_tenant(db)
+    if settings.DASHBOARD_WARMER_ENABLED:
+        dashboard_warmer.start()
+
+
+@app.on_event("shutdown")
+def stop_dashboard_warmer():
+    dashboard_warmer.stop()
 
 
 app.add_middleware(

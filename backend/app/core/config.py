@@ -93,6 +93,7 @@ class Settings(BaseSettings):
     ifirma_subscriber_key: str | None = None
     ifirma_invoice_key_name: str = "faktura"
     ifirma_api_base_url: str = "https://www.ifirma.pl/iapi"
+    DASHBOARD_WARMER_ENABLED: bool = True
     APK_DIST_DIR: str = "/app/apk_dist"
 
     @property

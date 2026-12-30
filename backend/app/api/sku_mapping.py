@@ -10,6 +10,7 @@ from app.core.tenant import TenantScope, get_scope
 from app.schemas.strict import StrictMutationModel
 from app.models.sku import SkuAlias, SkuMultiplierPattern
 from app.models.raw_data import OfferCache
+from app.services.dashboard_cache import clear_tenant
 from app.services.sku_mapping_service import apply_multiplier, load_patterns
 from app.services.safe_regex import MAX_INPUT_LENGTH, compile_safe_regex
 
@@ -131,6 +132,7 @@ def create_pattern(data: PatternCreate, scope: TenantScope = Depends(get_scope))
     pattern = SkuMultiplierPattern(tenant_id=scope.tenant_id, **data.model_dump())
     db.add(pattern)
     db.commit()
+    clear_tenant(scope.tenant_id)
     db.refresh(pattern)
     return pattern
 
@@ -152,6 +154,7 @@ def update_pattern(pattern_id: int, data: PatternUpdate, scope: TenantScope = De
         setattr(pattern, field, value)
     pattern.updated_at = _now()
     db.commit()
+    clear_tenant(scope.tenant_id)
     db.refresh(pattern)
     return pattern
 
@@ -163,6 +166,7 @@ def delete_pattern(pattern_id: int, scope: TenantScope = Depends(get_scope)):
     scope.assert_owns(pattern)
     db.delete(pattern)
     db.commit()
+    clear_tenant(scope.tenant_id)
 
 
 @router.post("/test", response_model=list[TestResultItem])
@@ -199,6 +203,7 @@ def reapply_patterns(scope: TenantScope = Depends(get_scope)):
             unchanged += 1
 
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
     return ReapplyResult(updated_count=updated, unchanged_count=unchanged)
 
 

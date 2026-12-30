@@ -7,6 +7,7 @@ from app.models.account import Account
 from app.models.raw_data import SyncLog
 from app.models.tenant import Tenant
 from app.services.billing_state import imports_allowed
+from app.services.dashboard_cache import clear_tenant
 from app.services.import_service import ImportService
 
 router = APIRouter(prefix="/import", tags=["import"])
@@ -22,6 +23,8 @@ def sync_account(account_id: int, days: int = 90, scope: TenantScope = Depends(g
 
     service = ImportService(scope.db)
     result = service.sync_account(account_id, days=days)
+    # Also after an error: earlier stages may already be committed.
+    clear_tenant(scope.tenant_id)
 
     if result.error:
         raise HTTPException(status_code=502, detail=result.error)

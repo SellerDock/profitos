@@ -46,7 +46,9 @@ def test_narrow_scope_matches_full_history(finance_scope, monkeypatch, start, en
 
 
 def test_cache_key_is_stable_for_periods_ending_now():
-    assert _cache_period_end(datetime(2026, 12, 29, 17, 37, 12, 5)) == _cache_period_end(datetime(2026, 12, 29, 17, 39, 59))
-    assert _cache_period_end(datetime(2026, 12, 29, 17, 37)) != _cache_period_end(datetime(2026, 12, 29, 17, 41))
-    # A period that really ends at midnight must not share an entry with one ending just after it.
+    morning, evening = datetime(2026, 12, 29, 6, 1, 12, 5), datetime(2026, 12, 29, 22, 59)
+    assert _cache_period_end(morning) == _cache_period_end(evening)
+    # 23:00 UTC is midnight in Warsaw: the next day gets its own entry ...
+    assert _cache_period_end(datetime(2026, 12, 29, 23, 0, 2)) != _cache_period_end(evening)
+    # ... which a period that really ends at midnight must not share.
     assert _cache_period_end(datetime(2026, 12, 28, 23, 0)) != _cache_period_end(datetime(2026, 12, 28, 23, 0, 2))

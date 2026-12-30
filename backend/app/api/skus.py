@@ -6,6 +6,7 @@ from app.schemas.sku import (
     SkuMasterCreate, SkuMasterRead, SkuMasterUpdate,
     SkuAliasCreate, SkuAliasRead, SkuAliasUpdate,
 )
+from app.services.dashboard_cache import clear_tenant
 
 router = APIRouter(tags=["skus"])
 
@@ -23,6 +24,7 @@ def create_master(data: SkuMasterCreate, scope: TenantScope = Depends(get_scope)
     sku = SkuMaster(**data.model_dump(), tenant_id=scope.tenant_id)
     scope.db.add(sku)
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
     scope.db.refresh(sku)
     return sku
 
@@ -41,6 +43,7 @@ def update_master(sku_id: int, data: SkuMasterUpdate, scope: TenantScope = Depen
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(sku, field, value)
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
     scope.db.refresh(sku)
     return sku
 
@@ -51,6 +54,7 @@ def delete_master(sku_id: int, scope: TenantScope = Depends(get_scope)):
     scope.assert_owns(sku)
     scope.db.delete(sku)
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
 
 
 @aliases.get("/", response_model=list[SkuAliasRead])
@@ -67,6 +71,7 @@ def create_alias(data: SkuAliasCreate, scope: TenantScope = Depends(get_scope)):
     alias = SkuAlias(**data.model_dump(), tenant_id=scope.tenant_id)
     scope.db.add(alias)
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
     scope.db.refresh(alias)
     return alias
 
@@ -85,6 +90,7 @@ def update_alias(alias_id: int, data: SkuAliasUpdate, scope: TenantScope = Depen
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(alias, field, value)
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
     scope.db.refresh(alias)
     return alias
 
@@ -95,6 +101,7 @@ def delete_alias(alias_id: int, scope: TenantScope = Depends(get_scope)):
     scope.assert_owns(alias)
     scope.db.delete(alias)
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
 
 
 router.include_router(masters)

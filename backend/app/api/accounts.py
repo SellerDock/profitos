@@ -3,6 +3,7 @@ from app.core.tenant import TenantScope, get_scope
 from app.models.account import Account
 from app.models.sku import SkuAlias
 from app.schemas.account import AccountCreate, AccountRead, AccountUpdate
+from app.services.dashboard_cache import clear_tenant
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
 
@@ -18,6 +19,7 @@ def create_account(data: AccountCreate, scope: TenantScope = Depends(get_scope))
     account = Account(**data.model_dump(), tenant_id=scope.tenant_id)
     scope.db.add(account)
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
     scope.db.refresh(account)
     return AccountRead.from_orm_with_status(account)
 
@@ -36,6 +38,7 @@ def update_account(account_id: int, data: AccountUpdate, scope: TenantScope = De
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(account, field, value)
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
     scope.db.refresh(account)
     return account
 
@@ -51,6 +54,7 @@ def delete_account(account_id: int, scope: TenantScope = Depends(get_scope)):
     ).delete(synchronize_session=False)
     scope.db.delete(account)
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
 
 
 @router.post("/{account_id}/disconnect", status_code=204)
@@ -64,3 +68,4 @@ def disconnect_account(account_id: int, scope: TenantScope = Depends(get_scope))
         Account.token_expires_at: None,
     })
     scope.db.commit()
+    clear_tenant(scope.tenant_id)

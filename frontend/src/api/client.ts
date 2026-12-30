@@ -672,6 +672,7 @@ export const billingApi = {
 }
 
 export const dashboardApi = {
+  refresh: () => api.post('/dashboard/refresh').then(() => undefined),
   summaryAll: (accountId?: number, currency = 'PLN', search?: string, periods?: PeriodKey[]) =>
     api.get<Record<string, PnLSummary>>('/dashboard/summary/all', {
       params: {

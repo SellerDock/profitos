@@ -5,6 +5,7 @@ from sqlalchemy import func
 from app.core.tenant import TenantScope, get_scope
 from app.models.sku import EncryptedSkuCost, EncryptedSkuCostHistory, FinancialVault
 from app.schemas.strict import StrictMutationModel
+from app.services.dashboard_cache import clear_tenant
 
 router = APIRouter(prefix="/financial-vault", tags=["financial-vault"])
 
@@ -88,5 +89,6 @@ def setup_vault(data: VaultSetup, scope: TenantScope = Depends(get_scope)):
     )
     scope.db.add(vault)
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
     scope.db.refresh(vault)
     return _vault_to_dict(vault, scope)

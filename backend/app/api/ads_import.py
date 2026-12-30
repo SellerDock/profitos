@@ -21,6 +21,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.core.tenant import TenantScope, get_scope
 from app.models.account import Account
 from app.models.raw_data import AllegroAdsImport
+from app.services.dashboard_cache import clear_tenant
 from app.services.mink_import import MINK_CAMPAIGN
 
 logger = logging.getLogger("apos.ads_import")
@@ -348,6 +349,7 @@ def upload_ads_import(
     )
     scope.db.execute(stmt)
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
 
     dates = [r["ad_date"] for r in records]
     total_cost = sum(r["cost"] for r in records)
@@ -438,4 +440,5 @@ def delete_ads_import(
         {"mink": MINK_CAMPAIGN, "tenant_id": scope.tenant_id, "aid": account_id, "df": df, "dt": dt},
     )
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
     return {"deleted": result.rowcount, "date_from": str(df), "date_to": str(dt)}

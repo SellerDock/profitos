@@ -3,6 +3,7 @@ from sqlalchemy import text
 
 from app.core.tenant import TenantScope, get_scope
 from app.schemas.strict import StrictMutationModel
+from app.services.dashboard_cache import clear_tenant
 
 router = APIRouter(prefix="/app-settings", tags=["app-settings"])
 
@@ -50,4 +51,5 @@ def update_app_settings(data: AppSettingsUpdate, scope: TenantScope = Depends(ge
         {"tenant_id": scope.tenant_id, "key": "is_vat_payer", "value": 1 if data.is_vat_payer else 0},
     )
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
     return _get_settings(scope)

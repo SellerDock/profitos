@@ -4,6 +4,18 @@ Format opiera się na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
 ## [Niewydane]
 
+## [1.8.0] – 2026-12-30
+
+### Dodano
+
+- Wyniki dashboardu są liczone w tle i gotowe przy wejściu: kafelki, wykres dzienny i listy produktów dla wszystkich kont. Zakończone dni są pamiętane przez dobę, okresy obejmujące dzisiaj – przez około godzinę. Zmiana kosztów, VAT, mapowań lub importu reklam od razu usuwa stare wyniki. Liczenie w tle wyłącza `DASHBOARD_WARMER_ENABLED=false`.
+- Przycisk „Odśwież” na dashboardzie przelicza wyniki z ostatnio pobranych danych Allegro.
+
+### Zmieniono
+
+- Zwroty i korekty dotyczące zakończonych dni mogą być widoczne dopiero po nocnym przeliczeniu lub po kliknięciu „Odśwież”.
+- Dashboard sprawdza nowe wyniki co 5 minut zamiast co minutę.
+
 ## [1.7.1] – 2026-12-29
 
 ### Poprawiono

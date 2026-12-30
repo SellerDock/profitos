@@ -762,14 +762,14 @@ class DashboardEngine:
                        SUM(cost) FILTER (WHERE campaign_name <> :mink) AS imp,
                        SUM(cost) FILTER (WHERE campaign_name = :mink) AS mink
                 FROM allegro_ads_imports
-                WHERE tenant_id = :tenant AND (:aid IS NULL OR account_id = :aid)
+                WHERE tenant_id = :tenant_id AND (:aid IS NULL OR account_id = :aid)
                   AND ad_date BETWEEN :df AND :dt AND :currency = 'PLN'
                 GROUP BY 1, 2
             ), charges AS (
                 SELECT b.account_id, COALESCE(b.ads_service_date, {_BILLING_LOCAL_DATE_SQL}) AS day,
                        -SUM(b.amount) AS billed
                 FROM billing_raw b
-                WHERE b.tenant_id = :tenant AND (:aid IS NULL OR b.account_id = :aid)
+                WHERE b.tenant_id = :tenant_id AND (:aid IS NULL OR b.account_id = :aid)
                   AND b.currency = :currency AND b.type = 'NSP'
                   AND (b.ads_service_date BETWEEN :df AND :dt
                        OR (b.ads_service_date IS NULL AND {_utc_day_range('b.occurred_at', ':df', ':dt')}))
@@ -781,7 +781,7 @@ class DashboardEngine:
             FROM imports FULL JOIN charges USING (account_id, day)
         """)
         imp, mink, adjustment, billed = self.db.execute(stmt, {
-            "tenant": self.tenant_id, "aid": account_id, "currency": currency,
+            "tenant_id": self.tenant_id, "aid": account_id, "currency": currency,
             "df": df_date, "dt": dt_date, "mink": MINK_CAMPAIGN,
         }).one()
         return _d(imp), _d(mink), _d(adjustment), bool(billed)
@@ -1403,10 +1403,10 @@ class DashboardEngine:
         ad_rows = self.db.execute(text("""
             SELECT offer_id, SUM(cost), SUM(cost) FILTER (WHERE campaign_name = :mink)
             FROM allegro_ads_imports
-            WHERE tenant_id = :tenant AND (:aid IS NULL OR account_id = :aid)
+            WHERE tenant_id = :tenant_id AND (:aid IS NULL OR account_id = :aid)
               AND ad_date BETWEEN :df AND :dt AND :currency = 'PLN'
             GROUP BY offer_id
-        """), {"tenant": self.tenant_id, "aid": account_id, "df": df_date,
+        """), {"tenant_id": self.tenant_id, "aid": account_id, "df": df_date,
                "dt": dt_date, "currency": currency, "mink": MINK_CAMPAIGN}).all()
         offer_imported_ads = {oid: _d(total) for oid, total, mink in ad_rows}
         offer_mink_ads = {oid: _d(mink) for oid, total, mink in ad_rows}

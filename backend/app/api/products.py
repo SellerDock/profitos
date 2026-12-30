@@ -13,6 +13,7 @@ from app.models.account import Account
 from app.models.raw_data import OfferCache, OrderRaw
 from app.models.sku import EncryptedSkuCost, EncryptedSkuCostHistory, FinancialVault, SkuMaster
 from app.schemas.strict import StrictMutationModel
+from app.services.dashboard_cache import clear_tenant
 from app.services.sku_import import auto_import_from_offers, auto_import_from_orders
 
 router = APIRouter(tags=["products"])
@@ -26,6 +27,7 @@ def auto_import_sku(account_id: int, scope: TenantScope = Depends(get_scope)):
     scope.assert_owns(account)
     offers_result = auto_import_from_offers(account_id, scope.db)
     orders_result = auto_import_from_orders(account_id, scope.db)
+    clear_tenant(scope.tenant_id)
     result_added = offers_result.added + orders_result.added
     result_skipped = offers_result.skipped + orders_result.skipped
     result_no_sku = offers_result.no_sku + orders_result.no_sku
@@ -289,6 +291,7 @@ def patch_product(sku_id: int, data: SkuPatch, scope: TenantScope = Depends(get_
             setattr(sku, f, v)
 
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
     scope.db.refresh(sku)
     current = scope.db.query(EncryptedSkuCost).filter(
         EncryptedSkuCost.tenant_id == scope.tenant_id,
@@ -350,6 +353,7 @@ def add_cost_history(sku_id: int, data: CostHistoryCreate, scope: TenantScope = 
     if should_update_current:
         _upsert_current_cost(scope, sku.id, data.current_encrypted_cost)
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
     scope.db.refresh(sku)
     current = scope.db.query(EncryptedSkuCost).filter(
         EncryptedSkuCost.tenant_id == scope.tenant_id,
@@ -399,6 +403,7 @@ def delete_cost_history(
     # for re-encrypting the latest history entry with the current-format AAD and
     # sending it as current_encrypted_cost.
     scope.db.commit()
+    clear_tenant(scope.tenant_id)
 
 
 # ── XLSX cost import ──────────────────────────────────────────────────────────

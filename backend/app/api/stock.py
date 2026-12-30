@@ -11,6 +11,7 @@ from app.models.sku import SkuMaster
 from app.models.raw_data import StockLevel
 from app.models.tenant import Tenant
 from app.schemas.strict import StrictMutationModel
+from app.services.dashboard_cache import clear_tenant
 from app.services.import_service import ImportService
 from app.services.stock_aggregation import STOCK_ALIASES_CTE, StockAggregation, allegro_quantities
 
@@ -236,7 +237,10 @@ def auto_import_stock(scope: TenantScope = Depends(get_scope)):
         .all()
     )
     service = ImportService(scope.db)
-    results = [service.sync_offers_only(account.id) for account in accounts]
+    try:
+        results = [service.sync_offers_only(account.id) for account in accounts]
+    finally:
+        clear_tenant(scope.tenant_id)
     return {
         "added": sum(result.stock_levels_added for result in results),
         "imported": sum(result.offers for result in results),

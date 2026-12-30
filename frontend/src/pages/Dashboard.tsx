@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, ChevronDown, ChevronUp, ChevronRight, Search, X, ChevronsUpDown, Info, PieChart, Download, Columns3 } from 'lucide-react'
+import { Activity, ChevronDown, ChevronUp, ChevronRight, Search, X, ChevronsUpDown, Info, PieChart, Download, Columns3, RefreshCw } from 'lucide-react'
 import { dashboardApi, accountsApi, productsApi, type PeriodKey, type PnLSummary, type DashboardProductRow, type ProductDetail } from '../api/client'
 import { useFinancialVault } from '../context/FinancialVaultContext'
 import { useCostBasis } from '../context/CostBasisContext'
@@ -1745,6 +1745,10 @@ export default function Dashboard() {
   const [tableProgress, setTableProgress] = useState<DecryptProgress>(null)
   const [pageSize, setPageSize] = useState<(typeof PAGE_SIZE_OPTIONS)[number]>(20)
   const [page, setPage] = useState(1)
+  // Bumped by the refresh button; also forces profit to be decrypted again,
+  // because a changed purchase cost alone does not change the summaries.
+  const [refreshCount, setRefreshCount] = useState(0)
+  const queryClient = useQueryClient()
   const decryptedProductsCacheRef = useRef<Record<string, FinancialProductRow[]>>({})
   const financialSummariesRef = useRef<Partial<Record<PeriodKey, FinancialSummaryCache>>>({})
   const financialDailyChartSummariesRef = useRef<Record<string, FinancialSummaryCache>>({})
@@ -1788,6 +1792,19 @@ export default function Dashboard() {
     event.preventDefault()
     setSearch(searchInput.trim())
   }
+
+  const refresh = useMutation({
+    mutationFn: async () => {
+      await dashboardApi.refresh()
+      financialSummariesRef.current = {}
+      financialDailyChartSummariesRef.current = {}
+      decryptedProductsCacheRef.current = {}
+      await queryClient.invalidateQueries({
+        predicate: ({ queryKey }) => String(queryKey[0]).startsWith('dashboard-') || queryKey[0] === 'product-detail',
+      })
+      setRefreshCount(count => count + 1)
+    },
+  })
 
   const handleSearchClear = () => {
     setSearchInput('')
@@ -1844,7 +1861,7 @@ export default function Dashboard() {
       selectedAccount, selectedCurrency, search || undefined, visiblePeriods.map(period => period.key),
     ),
     enabled: visiblePeriods.length > 0,
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
   })
   const { data: summaryComparisons } = useQuery({
     queryKey: ['dashboard-summary-comparisons', selectedAccount, selectedCurrency, search, visiblePeriods.map(period => period.key)],
@@ -1852,7 +1869,7 @@ export default function Dashboard() {
       selectedAccount, selectedCurrency, search || undefined, visiblePeriods.map(period => period.key),
     ),
     enabled: !!summaries,
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
   })
 
   const { data: customSummary } = useQuery({
@@ -1872,7 +1889,7 @@ export default function Dashboard() {
         dailyChartRanges.map(range => [range.key, byDate[range.date]] as const).filter(([, summary]) => Boolean(summary)),
       ) as Record<string, PnLSummary>
     },
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
   })
 
   const { data: productsData, isLoading: loadingProducts } = useQuery({
@@ -1883,7 +1900,7 @@ export default function Dashboard() {
       isCustom ? customTo   : undefined,
     ),
     enabled: selectedPeriod !== 'custom' || isCustom,
-    refetchInterval: 60_000,
+    refetchInterval: 300_000,
   })
   const products = productsData ?? EMPTY_PRODUCTS
 
@@ -2009,7 +2026,7 @@ export default function Dashboard() {
       if (!cancelled) setSummaryProgress(null)
     })
     return () => { cancelled = true }
-  }, [isHistorical, isVatPayer, mergedSummaries, selectedAccount, selectedCurrency, selectedPeriod, search, summaries, vault.key])
+  }, [isHistorical, isVatPayer, mergedSummaries, selectedAccount, selectedCurrency, selectedPeriod, search, summaries, vault.key, refreshCount])
 
   useEffect(() => {
     if (!vault.key || !summaries || isCustom) return
@@ -2041,7 +2058,7 @@ export default function Dashboard() {
       cancelled = true
       window.clearTimeout(timeout)
     }
-  }, [isCustom, isHistorical, isVatPayer, mergedSummaries, selectedAccount, selectedCurrency, selectedPeriod, search, summaries, vault.key])
+  }, [isCustom, isHistorical, isVatPayer, mergedSummaries, selectedAccount, selectedCurrency, selectedPeriod, search, summaries, vault.key, refreshCount])
 
   useEffect(() => {
     let cancelled = false
@@ -2067,7 +2084,7 @@ export default function Dashboard() {
       setSummaryProgress(null)
     })
     return () => { cancelled = true }
-  }, [customFrom, customSummary, customTo, isCustom, isHistorical, isVatPayer, search, selectedAccount, selectedCurrency, vault.key])
+  }, [customFrom, customSummary, customTo, isCustom, isHistorical, isVatPayer, search, selectedAccount, selectedCurrency, vault.key, refreshCount])
 
   useEffect(() => {
     let cancelled = false
@@ -2100,7 +2117,7 @@ export default function Dashboard() {
       if (!cancelled && !vault.key) setFinancialDailyChartSummaries({})
     })
     return () => { cancelled = true }
-  }, [dailyChartRangeKey, dailyChartRanges, dailyChartSummaries, isHistorical, isVatPayer, search, selectedAccount, selectedCurrency, vault.key])
+  }, [dailyChartRangeKey, dailyChartRanges, dailyChartSummaries, isHistorical, isVatPayer, search, selectedAccount, selectedCurrency, vault.key, refreshCount])
 
   const latestActiveSummary = isCustom ? customSummary : mergedSummaries?.[selectedPeriod] ?? activeSummary
   const financialActiveSummary = isCustom
@@ -2205,6 +2222,20 @@ export default function Dashboard() {
           <option value="custom">Wybrany zakres</option>
         </select>
         </div>
+        <button
+          type="button"
+          onClick={() => refresh.mutate()}
+          disabled={refresh.isPending}
+          className="apos-button shrink-0 px-3 text-sm"
+          aria-label="Odśwież wyniki"
+          title="Przelicza wyniki z ostatnio pobranych danych Allegro"
+        >
+          <RefreshCw size={14} className={refresh.isPending ? 'animate-spin' : ''} aria-hidden="true" />
+          {refresh.isPending ? 'Odświeżam…' : 'Odśwież'}
+        </button>
+        {refresh.isError && (
+          <span role="alert" className="text-xs text-finance-red">Nie udało się odświeżyć. Spróbuj ponownie.</span>
+        )}
         </div>
       </div>
 
