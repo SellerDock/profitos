@@ -44,7 +44,7 @@ Zamówienia testowe Shopify są pomijane. Dane kupujących (nazwiska, adresy, e-
 - Opłaty PayU, Przelewy24 i innych zewnętrznych operatorów płatności nie są dostępne w API Shopify.
 - Kwoty w walutach innych niż PLN są pomijane w wynikach.
 - Shopify udostępnia bez `read_all_orders` tylko ostatnie 60 dni.
-- Prowizja Empik jest liczona przy założeniu, że cena, ilość i `total_commission` pozycji nie są pomniejszane o zwroty, a zwroty są raportowane osobno. Po pierwszym imporcie porównaj kilka zamówień ze zwrotem z panelem Empiku.
+- Prowizja Empik jest liczona przy założeniu, że cena, ilość i `total_commission` pozycji nie są pomniejszane o zwroty, a zwroty są raportowane osobno. Sprawdzono to na prawdziwych zamówieniach z pełnym zwrotem (grudzień 2026); częściowe zwroty porównaj po pierwszym imporcie z panelem Empiku.
 - Cena sztuki jest zaokrąglana do groszy, więc przy kilku sztukach suma może różnić się o kilka groszy.
 - Zwrot towaru w Shopify z potrąceniem (np. opłata za zwrot) zdejmuje sprzedane sztuki i ich koszt, a przychód pomniejsza tylko o faktycznie oddane pieniądze. Gdy nie oddano żadnych pieniędzy (np. usunięcie nieopłaconych pozycji), odejmowana jest pełna wartość sztuk.
 

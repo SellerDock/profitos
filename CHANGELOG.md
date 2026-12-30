@@ -4,6 +4,8 @@ Format opiera się na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
 ## [Niewydane]
 
+## [1.9.0] – 2026-12-30
+
 ### Dodano
 
 - Integracje Empik Marketplace i Shopify: zamówienia, prowizje Empik, opłaty Shopify Payments, zwroty, oferty i stany magazynowe w tych samych widokach co Allegro. Opłata Shopify Payments od anulowanego zamówienia jest liczona jako koszt, bez sprzedaży. Opis: [docs/integracje.md](docs/integracje.md).
