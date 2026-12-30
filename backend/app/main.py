@@ -2,12 +2,15 @@ import logging
 import os
 
 from fastapi import Depends, FastAPI
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.accounts import router as accounts_router
 from app.api.admin import router as admin_router
 from app.api.auth import router as auth_router
+from app.api.channels import router as channels_router
 from app.api.ads_import import router as ads_import_router
 from app.api.allegro import accounts_callback_router as allegro_accounts_callback_router
 from app.api.allegro import router as allegro_router
@@ -54,6 +57,15 @@ app = FastAPI(
     redoc_url=None if _is_prod else "/redoc",
     openapi_url=None if _is_prod else "/openapi.json",
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request, exc):
+    # The default 422 body repeats the input, which would return API keys to the caller.
+    if request.url.path.startswith("/api/v1/channels"):
+        errors = [{key: error[key] for key in ("type", "loc", "msg") if key in error} for error in exc.errors()]
+        return JSONResponse({"detail": errors}, status_code=422)
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.on_event("startup")
@@ -137,6 +149,7 @@ app.include_router(skus_router, prefix="/api/v1", dependencies=protected)
 app.include_router(allegro_router, prefix="/api/v1")
 app.include_router(allegro_accounts_callback_router, prefix="/api/v1")
 app.include_router(billing_router, prefix="/api/v1", dependencies=protected)
+app.include_router(channels_router, prefix="/api/v1", dependencies=protected)
 app.include_router(import_router, prefix="/api/v1", dependencies=protected)
 app.include_router(integrations_router, prefix="/api/v1")
 app.include_router(products_router, prefix="/api/v1", dependencies=protected)

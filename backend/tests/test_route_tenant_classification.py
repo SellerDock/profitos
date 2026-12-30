@@ -56,6 +56,8 @@ ROUTE_CLASSIFICATION: dict[tuple[str, str], str] = {
     ("DELETE", "/api/v1/admin/tenants/{tenant_id}"): O,
     ("GET", "/api/v1/admin/system-health"): O,
     ("GET", "/api/v1/billing/types"): G,
+    ("POST", "/api/v1/channels/empik/connect"): T,
+    ("POST", "/api/v1/channels/shopify/connect"): T,
     ("POST", "/api/v1/sku-mapping/test"): G,
     ("GET", "/api/v1/accounts/"): T,
     ("POST", "/api/v1/accounts/"): T,
@@ -129,6 +131,8 @@ ROUTE_CLASSIFICATION: dict[tuple[str, str], str] = {
 # tests/test_tenant_isolation_endpoints.py. Empty list = NOT YET COVERED.
 TENANT_ISOLATION_TESTS: dict[tuple[str, str], list[str]] = {
     ("GET", "/api/v1/accounts/"): ["test_accounts_list_only_returns_own_tenant"],
+    ("POST", "/api/v1/channels/empik/connect"): ["test_channel_connect_cannot_touch_foreign_account"],
+    ("POST", "/api/v1/channels/shopify/connect"): ["test_channel_connect_cannot_touch_foreign_account"],
     ("POST", "/api/v1/accounts/"): ["test_create_account_belongs_to_current_tenant"],
     ("GET", "/api/v1/accounts/{account_id}"): ["test_account_detail_404_for_foreign_tenant"],
     ("PATCH", "/api/v1/accounts/{account_id}"): ["test_patch_foreign_account_returns_404_and_does_not_modify"],

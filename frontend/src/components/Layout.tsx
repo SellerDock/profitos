@@ -208,7 +208,7 @@ export default function Layout({ children }: { children?: ReactNode }) {
             <div className="hidden min-w-0 sm:block">
             <p className="hidden text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400 md:block">System finansów operacyjnych</p>
             <p className={`text-sm font-semibold ${isDarkBase ? 'text-white' : 'text-slate-900'}`}>
-              Panel rentowności Allegro
+              Panel rentowności sprzedaży
             </p>
             </div>
           </div>

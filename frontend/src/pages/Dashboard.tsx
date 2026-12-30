@@ -1470,10 +1470,10 @@ function DashboardProductCard({ p, isVatPayer, onClick }: {
           <p className="text-sm font-medium text-slate-700 tabular-nums">{p.units_sold}</p>
         </div>
         <div>
-          <p className="text-[11px] text-slate-500">Koszty Allegro</p>
+          <p className="text-[11px] text-slate-500">Koszty platform</p>
           <p
             className="text-sm font-medium text-finance-red tabular-nums"
-            title={`Kwota brutto z Allegro: ${f(p.total_allegro)} zł`}
+            title={`Kwota brutto z platform: ${f(p.total_allegro)} zł`}
           >
             {costMoney(p.total_allegro_net)}
           </p>
@@ -1548,7 +1548,7 @@ const COLS: ColDef[] = [
   { label: 'SZTUKI',         key: 'units_sold',      align: 'right' },
   { label: 'ZWROTY',         key: 'returns_units',   align: 'right' },
   { label: 'SPRZEDAŻ',       key: 'revenue_gross',   align: 'right' },
-  { label: 'KOSZTY ALLEGRO', key: 'total_allegro',   align: 'right' },
+  { label: 'KOSZTY PLATFORM', key: 'total_allegro',   align: 'right' },
   { label: 'REKLAMY',        key: 'ads_cost',        align: 'right' },
   { label: 'KOSZT TOW.',     key: 'cogs',            align: 'right' },
   { label: 'ZYSK NETTO',     key: 'profit_net',      align: 'right' },
@@ -1598,7 +1598,7 @@ const PDF_COLUMNS: PdfColumn[] = [
   { key: 'units_sold', label: () => 'Sztuki', align: 'right', value: row => String(row.units_sold) },
   { key: 'returns_units', label: () => 'Zwroty', align: 'right', value: row => row.returns_units ? String(row.returns_units) : '–' },
   { key: 'revenue', label: showNet => showNet ? 'Sprzedaż netto' : 'Sprzedaż brutto', align: 'right', value: (row, showNet) => vatMoney(row.revenue_gross, { net: row.revenue_net, isVatPayer: showNet }).text },
-  { key: 'total_allegro', label: () => 'Koszty Allegro', align: 'right', value: row => costMoney(row.total_allegro_net) },
+  { key: 'total_allegro', label: () => 'Koszty platform', align: 'right', value: row => costMoney(row.total_allegro_net) },
   { key: 'ads_cost', label: () => 'Reklamy', align: 'right', value: (row, showNet) => vatMoney(row.ads_cost, { isVatPayer: showNet, sign: 'minus' }).text },
   { key: 'cogs', label: () => 'Koszt tow.', align: 'right', value: row => Number(row.cogs) > 0 ? `-${f(row.cogs)} zł` : '–' },
   { key: 'profit_net', label: showNet => profitLabel(showNet), align: 'right', value: row => row.profit_net ? `${f(row.profit_net)} zł` : '–' },
@@ -2175,7 +2175,7 @@ export default function Dashboard() {
       <div className="apos-panel flex flex-col gap-3 p-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2 className="text-lg font-semibold tracking-tight text-slate-950">Panel</h2>
-          <p className="text-xs text-slate-500">Sprzedaż, zwroty, koszty Allegro i marża SKU w jednym widoku.</p>
+          <p className="text-xs text-slate-500">Sprzedaż, zwroty, koszty platform i marża SKU w jednym widoku.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
         <form onSubmit={handleSearchSubmit} className="flex w-full min-w-[240px] flex-1 gap-2 lg:w-96 lg:flex-none">
@@ -2228,7 +2228,7 @@ export default function Dashboard() {
           disabled={refresh.isPending}
           className="apos-button shrink-0 px-3 text-sm"
           aria-label="Odśwież wyniki"
-          title="Przelicza wyniki z ostatnio pobranych danych Allegro"
+          title="Przelicza wyniki z ostatnio pobranych danych sprzedaży"
         >
           <RefreshCw size={14} className={refresh.isPending ? 'animate-spin' : ''} aria-hidden="true" />
           {refresh.isPending ? 'Odświeżam…' : 'Odśwież'}
@@ -2445,7 +2445,7 @@ export default function Dashboard() {
                   </td>
                   <td
                     className="text-right text-finance-red whitespace-nowrap"
-                    title={`Kwota brutto z Allegro: ${f(p.total_allegro)} zł`}
+                    title={`Kwota brutto z platform: ${f(p.total_allegro)} zł`}
                   >
                     {costMoney(p.total_allegro_net)}
                   </td>

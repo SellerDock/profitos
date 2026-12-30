@@ -264,6 +264,13 @@ class SyncLog(Base):
 SYNC_STAGES = ("orders", "billing", "offers", "customer_returns", "payment_refunds", "order_events")
 
 
+def channel_sync_stages(channel: str) -> tuple[str, ...]:
+    """Stages a sync of this sales channel records; other channels have no returns or events."""
+    if channel == "allegro":
+        return SYNC_STAGES
+    return ("orders", "billing", "offers", "payment_refunds")
+
+
 class SyncStageStatus(Base):
     """Most recent success and error for an account synchronization stage."""
     __tablename__ = "sync_stage_status"

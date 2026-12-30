@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw, CheckCircle2, AlertCircle, Clock, ShoppingCart, Receipt, Package } from 'lucide-react'
 import { importApi, type SyncResult } from '../api/client'
+import { ChannelBadge } from '../components/ChannelBadge'
+import { apiErrorMessage } from '../utils/channels'
 
 const healthLabels = { ok: 'OK', stale: 'Nieaktualne', error: 'Błąd', paused: 'Wstrzymane', never: 'Brak' } as const
 const healthClasses = {
@@ -81,9 +83,9 @@ export default function Import() {
       ) : statuses.length === 0 ? (
         <div className="bg-slate-800 rounded-xl border border-slate-700 p-8 text-center">
           <AlertCircle size={32} className="text-slate-600 mx-auto mb-3" />
-          <p className="text-slate-400 text-sm">Brak połączonych kont Allegro.</p>
+          <p className="text-slate-400 text-sm">Brak połączonych kont sprzedaży.</p>
           <p className="text-slate-500 text-xs mt-1">
-            Przejdź do Ustawień, dodaj konto i autoryzuj je przez OAuth.
+            Przejdź do Ustawień i połącz konto Allegro, Empik lub Shopify.
           </p>
         </div>
       ) : (
@@ -111,6 +113,7 @@ export default function Import() {
                       style={{ backgroundColor: s.color }}
                     />
                     <p className="min-w-0 break-words text-white font-medium text-sm">{s.account_name}</p>
+                    <ChannelBadge channel={s.channel} />
                     <span className={`rounded border px-2 py-1 text-xs font-medium ${healthClasses[s.health]}`}>{healthLabels[s.health]}</span>
                   </div>
                   <button
@@ -158,7 +161,7 @@ export default function Import() {
                 {syncMutation.isError && syncMutation.variables === s.account_id && (
                   <p className="text-xs text-red-400 mt-2 flex items-center gap-1">
                     <AlertCircle size={11} />
-                    {(syncMutation.error as Error).message}
+                    {apiErrorMessage(syncMutation.error, 'Synchronizacja nie powiodła się.')}
                   </p>
                 )}
               </li>

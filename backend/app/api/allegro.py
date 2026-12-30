@@ -22,6 +22,12 @@ router = APIRouter(prefix="/allegro", tags=["allegro"])
 accounts_callback_router = APIRouter(prefix="/accounts/allegro", tags=["allegro"])
 
 
+def _require_allegro(account: Account) -> None:
+    """A token of another sales channel must never be sent to Allegro."""
+    if account.channel != "allegro":
+        raise HTTPException(status_code=400, detail="To konto nie jest kontem Allegro.")
+
+
 @router.get("/auth")
 def allegro_auth_new(scope: TenantScope = Depends(get_scope)):
     """Redirect the user to Allegro OAuth consent screen for a new account."""
@@ -40,6 +46,7 @@ def allegro_auth(account_id: int, scope: TenantScope = Depends(get_scope)):
     """Redirect the user to Allegro OAuth consent screen."""
     account = scope.db.get(Account, account_id)
     scope.assert_owns(account)
+    _require_allegro(account)
     service = AllegroService(scope.db)
     nonce = _start_oauth_transaction(scope, account_id)
     state = _encode_oauth_state({"tenant_id": scope.tenant_id, "account_id": account_id, "nonce": nonce})
@@ -83,6 +90,8 @@ def allegro_callback(
             raise ValueError("Integracja Allegro została usunięta. Odśwież ustawienia.")
         if account is not None and account.tenant_id != tenant_id:
             raise ValueError("OAuth state account does not belong to tenant")
+        if account is not None and account.channel != "allegro":
+            raise ValueError("To konto nie jest kontem Allegro.")
         token_data = service.exchange_code_for_tokens(code, settings.ALLEGRO_REDIRECT_URI, account)
         profile = service.get_current_user_profile(token_data["access_token"])
         connected_account = service.upsert_account_from_profile(tenant_id, profile, token_data, account)
@@ -222,6 +231,7 @@ def get_orders(
 ):
     account = scope.db.get(Account, account_id)
     scope.assert_owns(account)
+    _require_allegro(account)
     service = AllegroService(scope.db)
     try:
         return service.get_orders(account_id, date_from, date_to)
@@ -240,6 +250,7 @@ def get_billing(
 ):
     account = scope.db.get(Account, account_id)
     scope.assert_owns(account)
+    _require_allegro(account)
     service = AllegroService(scope.db)
     try:
         return service.get_billing(account_id, date_from, date_to)
@@ -253,6 +264,7 @@ def get_billing(
 def get_offers(account_id: int, scope: TenantScope = Depends(get_scope)):
     account = scope.db.get(Account, account_id)
     scope.assert_owns(account)
+    _require_allegro(account)
     service = AllegroService(scope.db)
     try:
         return service.get_offers(account_id)

@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import bindparam, text
@@ -1012,3 +1013,25 @@ def test_subscription_request_and_cancel_are_tenant_scoped(two_tenants, monkeypa
         db.query(TenantPaidPlanAcceptance).filter_by(tenant_id=tenant_id).delete()
         db.query(TenantBillingProfile).filter_by(tenant_id=tenant_id).delete()
         db.commit()
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize('channel,body', [
+    ('empik', {'api_key': 'key-123'}),
+    ('shopify', {'shop': 'foreign-shop', 'access_token': 'shpat_123'}),
+])
+def test_channel_connect_cannot_touch_foreign_account(two_tenants, monkeypatch, channel, body):
+    from app.services.channels import http
+
+    def unexpected(request):
+        pytest.fail('A foreign account must be rejected before the channel is called')
+
+    monkeypatch.setattr(http, 'default_transport', httpx.MockTransport(unexpected))
+    db = two_tenants.db
+    foreign = db.get(Account, two_tenants.t1_account_id)
+    response = two_tenants.client_t2.post(
+        f'/api/v1/channels/{channel}/connect', json={**body, 'account_id': foreign.id},
+    )
+    assert response.status_code == 404
+    db.expire_all()
+    assert (foreign.channel, foreign.access_token, foreign.api_credentials) == ('allegro', None, None)

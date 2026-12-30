@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Upload, Trash2, AlertTriangle, CheckCircle2, FileText, RefreshCw } from 'lucide-react'
 import { adsImportApi, accountsApi, type AdsImportResult, type AdsImportListEntry } from '../api/client'
+import { adsImportableAccounts } from '../utils/channels'
 
 function formatDate(iso: string | null | undefined): string {
   if (!iso) return '–'
@@ -26,9 +27,7 @@ export default function AdsImport() {
     queryFn: accountsApi.list,
   })
 
-  const importableAccounts = accounts.filter(account =>
-    account.is_connected || account.token_expires_at || account.allegro_client_id !== 'dummy_id'
-  )
+  const importableAccounts = adsImportableAccounts(accounts)
   const accountId = selectedAccountId ?? (importableAccounts[0]?.id ?? null)
 
   useEffect(() => {

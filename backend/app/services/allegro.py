@@ -643,6 +643,9 @@ class AllegroService:
         account = self.db.get(Account, account_id)
         if not account:
             raise ValueError(f"Account {account_id} not found")
+        if account.channel not in (None, "allegro"):
+            # A token of another sales channel must never be sent to Allegro.
+            raise ValueError("To konto nie jest kontem Allegro.")
         return account
 
     def _save_tokens(self, account: Account, token_data: dict, commit: bool = True) -> Account:

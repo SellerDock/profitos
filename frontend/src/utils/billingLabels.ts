@@ -10,6 +10,9 @@ const FALLBACK_LABELS: Record<string, string> = {
   SUC: 'Prowizja od sprzedaży',
   FSF: 'Prowizja od oferty wyróżnionej',
 
+  EMPIK_COMMISSION: 'Prowizja Empik',
+  SHOPIFY_PAYMENTS_FEE: 'Opłata Shopify Payments',
+
   // Koszt ADS
   CPF: 'Opłata za monety',
 

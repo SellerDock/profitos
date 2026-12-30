@@ -7,6 +7,7 @@ from app.models.account import Account
 from app.models.raw_data import SyncLog
 from app.models.tenant import Tenant
 from app.services.billing_state import imports_allowed
+from app.services.channels.base import ChannelBusyError
 from app.services.dashboard_cache import clear_tenant
 from app.services.import_service import ImportService
 
@@ -19,10 +20,13 @@ def sync_account(account_id: int, days: int = 90, scope: TenantScope = Depends(g
     account = scope.db.get(Account, account_id)
     scope.assert_owns(account)
     if not account.access_token:
-        raise HTTPException(status_code=400, detail="Account not connected to Allegro – run OAuth first")
+        raise HTTPException(status_code=400, detail="Konto nie jest połączone – połącz je w ustawieniach.")
 
     service = ImportService(scope.db)
-    result = service.sync_account(account_id, days=days)
+    try:
+        result = service.sync_account(account_id, days=days)
+    except ChannelBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     # Also after an error: earlier stages may already be committed.
     clear_tenant(scope.tenant_id)
 
@@ -70,6 +74,7 @@ def get_sync_status(scope: TenantScope = Depends(get_scope)):
         out.append({
             "account_id": account.id,
             "account_name": account.name,
+            "channel": account.channel,
             "color": account.color,
             "is_connected": True,
             "last_success_at": success.synced_at.isoformat() if success else None,

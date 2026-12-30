@@ -3,6 +3,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { Building2, Search, Trash2, Link2, CheckCircle2, AlertCircle } from 'lucide-react'
 import { accountsApi, appSettingsApi, authApi, billingApi, buildApiUrl, devicesApi, type BillingProfile, type TotpSetupResponse } from '../api/client'
+import { ChannelBadge } from '../components/ChannelBadge'
+import { EmpikConnectForm, ShopifyConnectForm } from '../components/ChannelConnectForms'
+import { apiErrorMessage, channelLabel, isAllegroAccount } from '../utils/channels'
 import { useAuth } from '../context/AuthContext'
 import { useDeploymentMode } from '../context/DeploymentContext'
 import { productName } from '../config/brand'
@@ -31,6 +34,8 @@ export default function Settings() {
   const [totpError, setTotpError] = useState('')
   const [searchParams, setSearchParams] = useSearchParams()
   const [activeTab, setActiveTab] = useState<'accounts' | 'billing' | 'preferences' | 'security'>(() => searchParams.get('tab') === 'billing' ? 'billing' : 'accounts')
+  // Non-Allegro account whose API key is being replaced; its connect form switches to edit mode.
+  const [editingId, setEditingId] = useState<number | null>(null)
   const connectedId = searchParams.get('connected')
   const allegroError = searchParams.get('allegro_error')
   const allegroErrorDescription = searchParams.get('allegro_error_description')
@@ -57,6 +62,8 @@ export default function Settings() {
     mutationFn: accountsApi.disconnect,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['accounts'] }),
   })
+
+  const editingAccount = accounts.find(account => account.id === editingId)
 
   const startTotpSetup = async () => {
     setTotpMessage('')
@@ -143,7 +150,7 @@ export default function Settings() {
 
       <div className="flex flex-wrap gap-2">
         {([
-          ['accounts', 'Konta Allegro'],
+          ['accounts', 'Konta sprzedaży'],
           ['billing', 'Dane do faktury'],
           ['preferences', 'Ustawienia'],
           ['security', 'Bezpieczeństwo'],
@@ -178,7 +185,7 @@ export default function Settings() {
           <div>
             <p className="text-sm font-medium text-slate-950">Jestem VATowcem</p>
             <p className="mt-0.5 text-xs text-slate-500">
-              Sprzedaż i koszty Allegro liczymy netto. Koszt towaru już pozostaje netto tak jak teraz.
+              Sprzedaż i koszty platform liczymy netto. Koszt towaru już pozostaje netto tak jak teraz.
             </p>
           </div>
         </label>
@@ -272,7 +279,7 @@ export default function Settings() {
         </h3>
         {IS_APP ? (
           <p className="text-sm leading-6 text-slate-600" data-testid="allegro-connect-app-note">
-            Konto Allegro podłączysz w przeglądarce – na komputerze albo w telefonie. Zaloguj się tam do {productName()} i otwórz Ustawienia → Konta Allegro. Ze względów bezpieczeństwa połączenie musi zacząć się i skończyć w tej samej przeglądarce.
+            Konto Allegro podłączysz w przeglądarce – na komputerze albo w telefonie. Zaloguj się tam do {productName()} i otwórz Ustawienia → Konta sprzedaży. Ze względów bezpieczeństwa połączenie musi zacząć się i skończyć w tej samej przeglądarce.
           </p>
         ) : (
           <>
@@ -287,8 +294,21 @@ export default function Settings() {
         )}
       </section>}
 
+      {activeTab === 'accounts' && <div className="grid items-start gap-6 md:grid-cols-2">
+        <EmpikConnectForm
+          key={editingAccount?.channel === 'empik' ? editingAccount.id : 'empik-new'}
+          account={editingAccount?.channel === 'empik' ? editingAccount : undefined}
+          onCancelEdit={() => setEditingId(null)}
+        />
+        <ShopifyConnectForm
+          key={editingAccount?.channel === 'shopify' ? editingAccount.id : 'shopify-new'}
+          account={editingAccount?.channel === 'shopify' ? editingAccount : undefined}
+          onCancelEdit={() => setEditingId(null)}
+        />
+      </div>}
+
       {activeTab === 'accounts' && <section className="apos-panel p-5">
-        <h3 className="mb-4 font-semibold text-slate-950">Konta Allegro</h3>
+        <h3 className="mb-4 font-semibold text-slate-950">Konta sprzedaży</h3>
         {isLoading ? (
           <p className="text-slate-400 text-sm">Ładowanie...</p>
         ) : accounts.length === 0 ? (
@@ -300,18 +320,23 @@ export default function Settings() {
                 key={account.id}
                 className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3"
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
                     <span
                       className="w-3 h-3 rounded-full flex-shrink-0"
                       style={{ backgroundColor: account.color }}
                     />
-                    <div>
-                      <p className="text-sm font-medium text-slate-950">{account.name}</p>
-                      <p className="text-slate-400 text-xs">Konto Allegro</p>
+                    <div className="min-w-0">
+                      <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-950">
+                        <span className="min-w-0 break-words">{account.name}</span>
+                        <ChannelBadge channel={account.channel} />
+                      </p>
+                      <p className="break-all text-slate-400 text-xs">
+                        {isAllegroAccount(account) ? 'Konto Allegro' : account.external_account_id || `Konto ${channelLabel(account.channel)}`}
+                      </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {account.is_connected ? (
                       <span className="flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
                         <CheckCircle2 size={11} />
@@ -323,7 +348,15 @@ export default function Settings() {
                         Nie połączone
                       </span>
                     )}
-                    {!IS_APP && <a
+                    {!isAllegroAccount(account) && <button
+                      type="button"
+                      onClick={() => setEditingId(account.id)}
+                      aria-label={`Zmień klucz konta ${account.name}`}
+                      className="apos-button px-3 py-1 text-xs"
+                    >
+                      Zmień klucz
+                    </button>}
+                    {isAllegroAccount(account) && !IS_APP && <a
                       href={buildApiUrl(`/allegro/auth/${account.id}`)}
                       className="flex items-center gap-1 text-xs bg-orange-600 hover:bg-orange-500 text-white rounded-full px-3 py-1 transition-colors whitespace-nowrap"
                     >
@@ -353,7 +386,7 @@ export default function Settings() {
                     </button>
                   </div>
                 </div>
-                {account.is_connected && account.token_expires_at && (
+                {isAllegroAccount(account) && account.is_connected && account.token_expires_at && (
                   <p className="text-xs text-slate-500 mt-1.5 pl-6">
                     Token ważny do: {formatExpiry(account.token_expires_at)}
                   </p>
@@ -363,8 +396,10 @@ export default function Settings() {
           </ul>
         )}
         {(disconnectMutation.isError || deleteMutation.isError) && (
-          <p role="alert" className="text-sm text-red-700">
-            {disconnectMutation.isError ? 'Nie udało się rozłączyć konta Allegro.' : 'Nie udało się usunąć konta Allegro.'}
+          <p role="alert" className="mt-3 text-sm text-red-700">
+            {disconnectMutation.isError
+              ? apiErrorMessage(disconnectMutation.error, 'Nie udało się rozłączyć konta.')
+              : apiErrorMessage(deleteMutation.error, 'Nie udało się usunąć konta.')}
           </p>
         )}
       </section>}

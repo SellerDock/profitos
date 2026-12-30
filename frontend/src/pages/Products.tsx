@@ -1168,7 +1168,7 @@ export default function Products() {
               <tr><td colSpan={8} className="py-10 text-center"><Loader2 size={20} className="animate-spin mx-auto text-slate-600" /></td></tr>
             ) : filtered.length === 0 ? (
               <tr><td colSpan={8} className="py-10 text-center text-slate-500">
-                {search ? 'Brak wyników' : selectedAccountId ? 'Brak produktów dla tego konta' : 'Brak produktów – auto-importuj SKU z Allegro'}
+                {search ? 'Brak wyników' : selectedAccountId ? 'Brak produktów dla tego konta' : 'Brak produktów – auto-importuj SKU z ofert'}
               </td></tr>
             ) : pagedProducts.map((p: ProductManageRow) => {
               const expanded = expandedIds.has(p.id)
@@ -1244,7 +1244,7 @@ export default function Products() {
           ))
         ) : filtered.length === 0 ? (
           <div className="rounded-xl border border-slate-700/60 bg-slate-800/40 p-10 text-center text-slate-500">
-            {search ? 'Brak wyników' : selectedAccountId ? 'Brak produktów dla tego konta' : 'Brak produktów – auto-importuj SKU z Allegro'}
+            {search ? 'Brak wyników' : selectedAccountId ? 'Brak produktów dla tego konta' : 'Brak produktów – auto-importuj SKU z ofert'}
           </div>
         ) : pagedProducts.map((p: ProductManageRow) => (
           <ProductCard

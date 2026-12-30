@@ -16,6 +16,8 @@ from app.services.dashboard_engine import DashboardEngine, Period, SUPPORTED_PER
 _BILLING_LABELS: dict[str, str] = {
     # _SUC – commission
     "SUC": "Prowizja od sprzedaży",
+    "EMPIK_COMMISSION": "Prowizja Empik",
+    "SHOPIFY_PAYMENTS_FEE": "Opłata Shopify Payments",
     # _FSF – featuring commission
     "FSF": "Prowizja od sprzedaży oferty wyróżnionej",
     # _ADS – daily campaign fee
