@@ -11,12 +11,13 @@ from app.core.secret_box import encrypt_secret
 from app.core.tenant import TenantScope
 from app.models.account import Account
 from app.models.raw_data import BillingRaw, OfferCache, OrderRaw, PaymentRefundRaw, SyncLog, SyncStageStatus
-from app.models.sku import SkuMaster
+from app.models.sku import SkuAlias, SkuMaster
 from app.models.user import User
 from app.services.channels import http
 from app.services.channels.base import ChannelBusyError, scoped_id
 from app.services.dashboard_engine import DashboardEngine, get_custom_period
 from app.services.import_service import ImportService
+from app.services.sku_linking import link_skus
 from tests.channel_fakes import (
     EMPIK_KEY,
     SHOPIFY_SECRET,
@@ -435,3 +436,95 @@ def test_allegro_cancelled_order_commission_stays_out_of_the_results(db_session,
     rows = {row.sku_key: row for row in engine.products(period())}
     assert (rows["SKU-AL"].commission_cost, rows["SKU-AL"].total_allegro) == ("5.00", "5.00")
     assert engine.product_detail("SKU-AL", period(), None, "PLN").commission_cost == "5.00"
+
+
+def add_card(db, tenant_id, account_id, offer_id, sku, ean, vat=8, stock=None, multiplier=1):
+    if not db.query(SkuMaster).filter_by(tenant_id=tenant_id, sku_key=sku).first():
+        card = SkuMaster(tenant_id=tenant_id, sku_key=sku, name=sku, vat_rate=vat)
+        db.add(card)
+        db.flush()
+        db.add(SkuAlias(tenant_id=tenant_id, account_id=account_id, sku_master_id=card.id, raw_name=sku,
+                        multiplier=multiplier))
+    db.add(OfferCache(tenant_id=tenant_id, account_id=account_id, offer_id=offer_id, sku=sku, name=sku,
+                      currency="PLN", ean=ean, stock_available=stock))
+    db.commit()
+
+
+def allegro_account(db, tenant_id):
+    account = Account(tenant_id=tenant_id, channel="allegro", name="allegro", allegro_client_id="",
+                      allegro_client_secret="")
+    db.add(account)
+    db.commit()
+    return account.id
+
+
+def test_empik_ean_used_as_sku_links_to_the_existing_card(db_session, tenant, monkeypatch):
+    db = db_session
+    allegro = allegro_account(db, tenant)
+    add_card(db, tenant, allegro, "a1", "MAGNEZ", "5901234567890")
+    add_card(db, tenant, allegro, "a2", "MAGNEZ", "5901234567890")  # second offer of the same card
+    add_card(db, tenant, allegro, "a3", "UPC", "737870171362")
+    add_card(db, tenant, allegro, "a4", "ZESTAW-1", "5900000000001")
+    add_card(db, tenant, allegro, "a5", "ZESTAW-2", "5900000000001")
+    account = add_account(db, tenant, "empik", "2001")
+    skus = ["5901234567890", "0737870171362", "5900000000001", "5909999999999", "NOWY"]
+    serve(monkeypatch, FakeEmpik(
+        orders=[empik_order(f"O{n}", [empik_line(f"O{n}-1", sku=sku, offer_id=n, quantity=1, price=108,
+                                                 commission=10, taxes=[])]) for n, sku in enumerate(skus)],
+        offers=[{"offer_id": n, "shop_sku": sku, "product_title": f"Produkt {n}", "price": 108, "quantity": 1,
+                 "active": True} for n, sku in enumerate(skus)],
+    ))
+    expected = {"0": "MAGNEZ", "1": "UPC", "2": "5900000000001", "3": "5909999999999", "4": "NOWY"}
+
+    for _ in range(2):  # the second sync must not undo or change the links
+        assert ImportService(db).sync_account(account.id, days=90).error is None
+        db.expire_all()
+        assert dict(db.query(OrderRaw.offer_id, OrderRaw.sku).filter_by(account_id=account.id).all()) == expected
+        assert dict(db.query(OfferCache.offer_id, OfferCache.sku).filter_by(account_id=account.id).all()) == expected
+        assert {m.sku_key for m in db.query(SkuMaster).filter_by(tenant_id=tenant)} == {
+            "MAGNEZ", "UPC", "ZESTAW-1", "ZESTAW-2", "5900000000001", "5909999999999", "NOWY",
+        }
+    row = {r.sku_key: r for r in engine_for(db, tenant).products(period(), account_id=account.id)}["MAGNEZ"]
+    assert (row.units_sold, row.revenue_net) == (1, "100.00")  # 8% VAT from the card
+
+
+def test_shopify_barcode_links_orders_already_on_the_first_sync(db_session, tenant, monkeypatch):
+    db = db_session
+    add_card(db, tenant, allegro_account(db, tenant), "a1", "MAGNEZ", "5901234567890")
+    account = add_account(db, tenant, "shopify", "test-shop.myshopify.com")
+    account.access_token = encrypt_secret(SHOPIFY_TOKEN)
+    db.commit()
+    serve(monkeypatch, FakeShopify(
+        orders=[shopify_order(1, [shopify_line(11, sku="mg-60", variant=7, quantity=1, price="50.00")])],
+        variants=[shopify_variant(7, sku="mg-60", barcode="5901234567890")],
+    ))
+    assert ImportService(db).sync_account(account.id, days=90).error is None
+    db.expire_all()
+    assert [o.sku for o in db.query(OrderRaw).filter_by(account_id=account.id)] == ["MAGNEZ"]
+    assert [m.sku_key for m in db.query(SkuMaster).filter_by(tenant_id=tenant)] == ["MAGNEZ"]
+
+
+def test_ean_shared_by_several_cards(db_session, tenant):
+    db = db_session
+    allegro = allegro_account(db, tenant)
+    db.query(Account).filter_by(id=allegro).update({"access_token": "token"})
+    # Old spelling, current SKU and a set: the active single unit wins.
+    add_card(db, tenant, allegro, "a1", "FS BOSWELLIA", "5900000000011")
+    add_card(db, tenant, allegro, "a2", "FS Boswellia", "5900000000011", stock=5)
+    add_card(db, tenant, allegro, "a3", "2 x FS Boswellia", "5900000000011", stock=2, multiplier=2)
+    # Two active single units, and a set without a single unit: no guessing.
+    add_card(db, tenant, allegro, "a4", "A", "5900000000022", stock=1)
+    add_card(db, tenant, allegro, "a5", "B", "5900000000022", stock=1)
+    add_card(db, tenant, allegro, "a6", "2 x C", "5900000000033", stock=1, multiplier=2)
+    products = [(code, None) for code in ("5900000000011", "5900000000022", "5900000000033")]
+    assert link_skus(db, tenant, products) == {("5900000000011", None): "FS Boswellia"}
+
+
+def test_ean_never_links_to_another_company(db_session, tenant):
+    other = make_tenant(db_session)
+    try:
+        add_card(db_session, other, allegro_account(db_session, other), "a1", "OBCY", "5901234567890")
+        assert link_skus(db_session, tenant, [("5901234567890", None)]) == {}
+        assert link_skus(db_session, other, [("5901234567890", None)]) == {("5901234567890", None): "OBCY"}
+    finally:
+        drop_tenant(db_session, other)

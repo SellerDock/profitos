@@ -1,6 +1,8 @@
 # Integracje: Empik i Shopify
 
-Obok Allegro ProfitOS pobiera sprzedaż z Empik Marketplace (Mirakl) i sklepów Shopify. Dane trafiają do tych samych widoków (dashboard, zamówienia, produkty, magazyn). Koszt zakupu jest wspólny dla kanałów: łączy je to samo SKU, więc ustaw w Empiku i Shopify takie same SKU jak w Allegro.
+Obok Allegro ProfitOS pobiera sprzedaż z Empik Marketplace (Mirakl) i sklepów Shopify. Dane trafiają do tych samych widoków (dashboard, zamówienia, produkty, magazyn). Koszt zakupu jest wspólny dla kanałów i łączy się po SKU, więc najlepiej ustaw w Empiku i Shopify takie same SKU jak w Allegro.
+
+Gdy SKU nie ma karty produktu, ProfitOS szuka jej po kodzie EAN oferty albo po samym SKU, jeśli jest kodem EAN. Zestawy (np. „2 x …”) pomija, a z kilku kart pojedynczego produktu wybiera jedyną z aktywną ofertą. Gdy nadal pasuje kilka kart, niczego nie zgaduje. W pozostałych przypadkach powstaje nowa karta, której koszt i stawkę VAT trzeba uzupełnić (Empik nie zawsze podaje VAT; domyślnie 23%). Najpierw zsynchronizuj Allegro, potem dodaj pozostałe kanały.
 
 Konta dodajesz w **Ustawienia → Konta sprzedaży**. Klucze są sprawdzane przed zapisaniem, przechowywane w bazie w postaci zaszyfrowanej i nigdy nie są zwracane przez API. Klucz szyfrujący wynika z `SECRET_KEY`: po jego zmianie trzeba połączyć konta Empik i Shopify ponownie.
 
@@ -36,6 +38,7 @@ Zamówienia testowe Shopify są pomijane. Dane kupujących (nazwiska, adresy, e-
 
 ## Ograniczenia
 
+- Zamówienia ze wszystkich kanałów liczą się do limitu zamówień pakietu (wersja hostowana).
 - Nie ma kosztów kurierów.
 - Nie ma abonamentu Empik ani innych pozycji z faktur Empiku.
 - Opłaty PayU, Przelewy24 i innych zewnętrznych operatorów płatności nie są dostępne w API Shopify.

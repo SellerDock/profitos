@@ -7,10 +7,12 @@ Format opiera się na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 ### Dodano
 
 - Integracje Empik Marketplace i Shopify: zamówienia, prowizje Empik, opłaty Shopify Payments, zwroty, oferty i stany magazynowe w tych samych widokach co Allegro. Opłata Shopify Payments od anulowanego zamówienia jest liczona jako koszt, bez sprzedaży. Opis: [docs/integracje.md](docs/integracje.md).
+- Produkty z Empiku i Shopify o nieznanym SKU łączą się z istniejącą kartą po kodzie EAN, jeśli da się ją wskazać jednoznacznie.
 - Klucze Empiku i Shopify są przechowywane w bazie w postaci zaszyfrowanej.
 
 ### Zmieniono
 
+- Zamówienia z Empiku i Shopify liczą się do limitu zamówień pakietu w wersji hostowanej.
 - „Prowizja” na dashboardzie obejmuje wszystkie kanały sprzedaży.
 - Aktualizacja wymaga migracji bazy (uruchamia się automatycznie przy starcie w instalacji self-hosted).
 

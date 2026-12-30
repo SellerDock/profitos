@@ -6,13 +6,14 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import timedelta
 
-from sqlalchemy import delete, text
+from sqlalchemy import delete, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core.secret_box import SecretBoxError
 from app.models.account import Account
 from app.models.raw_data import (
     BillingRaw,
+    OfferCache,
     OrderRaw,
     PaymentRefundLineItemRaw,
     PaymentRefundRaw,
@@ -33,6 +34,7 @@ from app.services.import_service import (
     _now,
 )
 from app.services.sku_import import auto_import_from_orders
+from app.services.sku_linking import link_skus
 
 logger = logging.getLogger("apos.channel_import")
 
@@ -150,13 +152,39 @@ class ChannelImportService:
             row = asdict(offer)
             row.update(
                 offer_id=_cut(offer.offer_id, 64), name=_cut(offer.name, 500),
-                sku=_cut(offer.sku, 255), ean=_cut(offer.ean, 64),
+                sku=_cut(_normalize_sku(offer.sku), 255), ean=_cut(offer.ean, 64),
             )
             rows.append(row)
+        linked = link_skus(self.db, tenant_id, ((row["sku"], row["ean"]) for row in rows))
+        for row in rows:
+            row["sku"] = linked.get((row["sku"], row["ean"]), row["sku"])
         result = self.base._store_offers(account_id, tenant_id, rows)
+        self._link_orders(account_id, tenant_id)
         # After the offers, so that new product cards get product names, not bare SKUs.
         auto_import_from_orders(account_id, self.db)
         return result
+
+    def _offer_eans(self, account_id: int, tenant_id: int) -> dict[str, str]:
+        return dict(self.db.query(OfferCache.offer_id, OfferCache.ean).filter(
+            OfferCache.tenant_id == tenant_id, OfferCache.account_id == account_id, OfferCache.ean.isnot(None),
+        ).all())
+
+    def _link_orders(self, account_id: int, tenant_id: int) -> None:
+        """Link sold SKUs again: on a first sync their EANs arrive only with the offers."""
+        eans = self._offer_eans(account_id, tenant_id)
+        sold = {
+            (offer_id, sku): (sku, eans.get(offer_id))
+            for offer_id, sku in self.db.query(OrderRaw.offer_id, OrderRaw.sku).filter(
+                OrderRaw.tenant_id == tenant_id, OrderRaw.account_id == account_id, OrderRaw.sku.isnot(None),
+            ).distinct()
+        }
+        linked = link_skus(self.db, tenant_id, sold.values())
+        for (offer_id, sku), product in sold.items():
+            if product in linked:
+                self.db.execute(update(OrderRaw).where(
+                    OrderRaw.tenant_id == tenant_id, OrderRaw.account_id == account_id,
+                    OrderRaw.offer_id.is_not_distinct_from(offer_id), OrderRaw.sku == sku,
+                ).values(sku=linked[product]).execution_options(synchronize_session=False))
 
     def _store_orders(self, account_id: int, tenant_id: int, batch: ChannelOrdersBatch) -> None:
         rows = [
@@ -164,6 +192,10 @@ class ChannelImportService:
              "sku": _cut(_normalize_sku(line.sku), 255)}
             for line in _unique(batch.orders, "line_item_id")
         ]
+        eans = self._offer_eans(account_id, tenant_id)
+        linked = link_skus(self.db, tenant_id, ((row["sku"], eans.get(row["offer_id"])) for row in rows))
+        for row in rows:
+            row["sku"] = linked.get((row["sku"], eans.get(row["offer_id"])), row["sku"])
         for chunk in _chunks(rows):
             stmt = pg_insert(OrderRaw).values(chunk)
             updated = {
