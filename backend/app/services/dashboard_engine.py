@@ -287,6 +287,14 @@ _ATTRIBUTED_BY_ORDER = (
 )
 _ATTRIBUTED_BY_ORDER_IN = _sql_in(_ATTRIBUTED_BY_ORDER)
 
+# Attributed codes count only while their order is a sale: Allegro gives the
+# commission back on a cancelled order, so both sides drop out together.
+# Shopify Payments keeps its fee, so that one stays a cost, on the order date
+# (the fee is stored with the order's creation time).
+_KEPT_ON_UNSOLD_ORDER = ("SHOPIFY_PAYMENTS_FEE",)
+_KEPT_ON_UNSOLD_ORDER_IN = _sql_in(_KEPT_ON_UNSOLD_ORDER)
+_NEEDS_SOLD_ORDER_IN = _sql_in(tuple(c for c in _ATTRIBUTED_BY_ORDER if c not in _KEPT_ON_UNSOLD_ORDER))
+
 _RETURN_APPROVED_STATUSES = ("COMMISSION_REFUNDED", "FINISHED")
 _RETURN_PENDING_STATUSES = ("CREATED", "IN_TRANSIT")
 _RETURN_REJECTED_STATUSES = ("REJECTED",)
@@ -936,7 +944,7 @@ class DashboardEngine:
                       AND b.account_id = {account_id}
                       AND b.type NOT IN {_EXCL_IN}
                       AND b.currency = :currency
-                      AND (b.order_id IS NULL OR b.type NOT IN {_ATTRIBUTED_BY_ORDER_IN} OR od.order_id IS NOT NULL)
+                      AND (b.order_id IS NULL OR b.type NOT IN {_NEEDS_SOLD_ORDER_IN} OR od.order_id IS NOT NULL)
                       AND (b.order_id IS NULL OR o_cur.order_id IS NULL OR o_cur.currency = :currency)
                       {'AND b.order_id IS NOT NULL' if search else ''}
                       {billing_search_filter}
@@ -1028,7 +1036,7 @@ class DashboardEngine:
                       {scope.billing}
                       AND b.type NOT IN {_EXCL_IN}
                       AND b.currency = :currency
-                      AND (b.order_id IS NULL OR b.type NOT IN {_ATTRIBUTED_BY_ORDER_IN} OR od.order_id IS NOT NULL)
+                      AND (b.order_id IS NULL OR b.type NOT IN {_NEEDS_SOLD_ORDER_IN} OR od.order_id IS NOT NULL)
                       AND (b.order_id IS NULL OR o_cur.order_id IS NULL OR o_cur.currency = :currency)
                       {'AND b.order_id IS NOT NULL' if search else ''}
                       {billing_search_filter}
@@ -2310,7 +2318,7 @@ def _build_attributed_acct_billing_sql(account_id: int | None, type_in: str, sco
               AND b.tenant_id = :tenant_id
               AND (b.type IN {type_in} OR (b.type NOT IN {_ALL_KNOWN_IN} AND b.type NOT IN {_EXCL_IN}))
               AND b.currency = :currency
-              AND (b.order_id IS NULL OR b.type NOT IN {_ATTRIBUTED_BY_ORDER_IN} OR od.order_id IS NOT NULL)
+              AND (b.order_id IS NULL OR b.type NOT IN {_NEEDS_SOLD_ORDER_IN} OR od.order_id IS NOT NULL)
               AND (b.order_id IS NULL OR o_cur.order_id IS NULL OR o_cur.currency = :currency)
               {acct_where}
         )
@@ -2449,6 +2457,18 @@ def _build_attributed_sku_billing_sql(account_id: int | None, scope: _PeriodScop
               AND fulfillment_status IS DISTINCT FROM 'CANCELLED'
               AND (currency = :currency OR currency IS NULL)
         ),
+        unsold_sku_map AS (
+            -- SKU of cancelled lines, only for fees that survive cancellation.
+            SELECT account_id, order_id, offer_id, MIN(trim(sku)) AS sku
+            FROM orders_raw
+                    WHERE tenant_id = :tenant_id
+                      AND order_id IS NOT NULL
+                      {scope.orders}
+              AND offer_id IS NOT NULL
+              AND sku IS NOT NULL
+              {acct_where_orders}
+            GROUP BY account_id, order_id, offer_id
+        ),
         attributed_billing AS (
             SELECT b.*,
                    CASE
@@ -2458,11 +2478,12 @@ def _build_attributed_sku_billing_sql(account_id: int | None, scope: _PeriodScop
                    END AS effective_date,
                    COALESCE(
                        NULLIF(osm.sku, ''),
+                       NULLIF(usm.sku, ''),
                        NULLIF(trim(oc.sku), ''),
                        NULLIF(ol.sku, '')
                    ) AS sku,
                    CASE
-                     WHEN COALESCE(NULLIF(osm.sku, ''), NULLIF(trim(oc.sku), '')) IS NOT NULL
+                     WHEN COALESCE(NULLIF(osm.sku, ''), NULLIF(usm.sku, ''), NULLIF(trim(oc.sku), '')) IS NOT NULL
                        THEN b.amount
                      WHEN ol.sku IS NOT NULL AND ot.order_gross > 0
                        THEN b.amount * ol.line_gross / ot.order_gross
@@ -2475,13 +2496,15 @@ def _build_attributed_sku_billing_sql(account_id: int | None, scope: _PeriodScop
             LEFT JOIN order_delivery odel ON odel.order_id = b.order_id
             LEFT JOIN offers_cache oc ON b.offer_id = oc.offer_id AND oc.account_id = b.account_id AND oc.tenant_id = :tenant_id
             LEFT JOIN order_sku_map osm ON osm.order_id = b.order_id AND osm.offer_id = b.offer_id
+            LEFT JOIN unsold_sku_map usm ON b.type IN {_KEPT_ON_UNSOLD_ORDER_IN} AND usm.account_id = b.account_id
+                                        AND usm.order_id = b.order_id AND usm.offer_id = b.offer_id
             LEFT JOIN order_lines ol ON ol.order_id = b.order_id AND b.offer_id IS NULL
             LEFT JOIN order_totals ot ON ot.order_id = ol.order_id
             WHERE b.tenant_id = :tenant_id
               {scope.billing}
               AND b.type NOT IN {_EXCL_IN}
               AND b.currency = :currency
-              AND (b.order_id IS NULL OR b.type NOT IN {_ATTRIBUTED_BY_ORDER_IN} OR od.order_id IS NOT NULL)
+              AND (b.order_id IS NULL OR b.type NOT IN {_NEEDS_SOLD_ORDER_IN} OR od.order_id IS NOT NULL)
               AND (b.order_id IS NULL OR o_cur.order_id IS NULL OR o_cur.currency = :currency)
               {acct_where}
         )
@@ -2612,6 +2635,18 @@ def _build_attributed_sku_detail_billing_sql(account_id: int | None, scope: _Per
               AND fulfillment_status IS DISTINCT FROM 'CANCELLED'
               AND (currency = :currency OR currency IS NULL)
         ),
+        unsold_sku_map AS (
+            -- SKU of cancelled lines, only for fees that survive cancellation.
+            SELECT account_id, order_id, offer_id, MIN(trim(sku)) AS sku
+            FROM orders_raw
+                    WHERE tenant_id = :tenant_id
+                      AND order_id IS NOT NULL
+                      {scope.orders}
+              AND offer_id IS NOT NULL
+              AND sku IS NOT NULL
+              {acct_where_orders}
+            GROUP BY account_id, order_id, offer_id
+        ),
         attributed_billing AS (
             SELECT b.*,
                    CASE
@@ -2621,11 +2656,12 @@ def _build_attributed_sku_detail_billing_sql(account_id: int | None, scope: _Per
                    END AS effective_date,
                    COALESCE(
                        NULLIF(osm.sku, ''),
+                       NULLIF(usm.sku, ''),
                        NULLIF(trim(oc.sku), ''),
                        NULLIF(ol.sku, '')
                    ) AS sku,
                    CASE
-                     WHEN COALESCE(NULLIF(osm.sku, ''), NULLIF(trim(oc.sku), '')) IS NOT NULL
+                     WHEN COALESCE(NULLIF(osm.sku, ''), NULLIF(usm.sku, ''), NULLIF(trim(oc.sku), '')) IS NOT NULL
                        THEN b.amount
                      WHEN ol.sku IS NOT NULL AND ot.order_gross > 0
                        THEN b.amount * ol.line_gross / ot.order_gross
@@ -2638,13 +2674,15 @@ def _build_attributed_sku_detail_billing_sql(account_id: int | None, scope: _Per
             LEFT JOIN order_delivery odel ON odel.order_id = b.order_id
             LEFT JOIN offers_cache oc ON b.offer_id = oc.offer_id AND oc.account_id = b.account_id AND oc.tenant_id = :tenant_id
             LEFT JOIN order_sku_map osm ON osm.order_id = b.order_id AND osm.offer_id = b.offer_id
+            LEFT JOIN unsold_sku_map usm ON b.type IN {_KEPT_ON_UNSOLD_ORDER_IN} AND usm.account_id = b.account_id
+                                        AND usm.order_id = b.order_id AND usm.offer_id = b.offer_id
             LEFT JOIN order_lines ol ON ol.order_id = b.order_id AND b.offer_id IS NULL
             LEFT JOIN order_totals ot ON ot.order_id = ol.order_id
             WHERE b.tenant_id = :tenant_id
               {scope.billing}
               AND b.type NOT IN {_EXCL_IN}
               AND b.currency = :currency
-              AND (b.order_id IS NULL OR b.type NOT IN {_ATTRIBUTED_BY_ORDER_IN} OR od.order_id IS NOT NULL)
+              AND (b.order_id IS NULL OR b.type NOT IN {_NEEDS_SOLD_ORDER_IN} OR od.order_id IS NOT NULL)
               AND (b.order_id IS NULL OR o_cur.order_id IS NULL OR o_cur.currency = :currency)
               {acct_where}
         )

@@ -28,7 +28,7 @@ Bez `read_all_orders` Shopify udostępnia tylko zamówienia z ostatnich 60 dni.
 | | Empik | Shopify |
 |---|---|---|
 | Sprzedaż | pozycje od etapu wysyłki; anulowane i odrzucone nie są sprzedażą | zamówienia opłacone oraz realizowane za pobraniem; anulowane nie są sprzedażą |
-| Prowizje i opłaty | prowizja Empik (brutto) | opłaty Shopify Payments |
+| Prowizje i opłaty | prowizja Empik (brutto) | opłaty Shopify Payments, także od anulowanych zamówień (Shopify ich nie oddaje): koszt z datą zamówienia, bez sprzedaży, sztuk i kosztu towaru |
 | Zwroty | zwroty i częściowe anulowania, wraz ze zwróconą prowizją | zwroty, także kwotowe |
 | Oferty i stany | oferty sklepu | warianty produktów |
 

@@ -95,13 +95,14 @@ class ChannelImportService:
                 batch = client.fetch_orders(now - timedelta(days=days))
                 # One transaction, so sales are never visible without their fees and refunds.
                 order_ids = sorted({line.order_id for line in batch.orders})
-                orders = self._store_orders(account_id, tenant_id, batch)
+                self._store_orders(account_id, tenant_id, batch)
                 stage = "billing"
                 billing = self._store_billing(account_id, tenant_id, channel, order_ids, batch)
                 stage = "payment_refunds"
                 refunds = self._store_refunds(account_id, tenant_id, order_ids, batch)
                 self.db.commit()
-                orders_count, billing_count, refunds_count = orders, billing, refunds
+                # Orders, not lines: a batch holds one row per order line.
+                orders_count, billing_count, refunds_count = len(order_ids), billing, refunds
                 for done in ("orders", "billing", "payment_refunds"):
                     self.base._record_stage_status(tenant_id, account_id, done)
                 stage = "offers"
@@ -157,7 +158,7 @@ class ChannelImportService:
         auto_import_from_orders(account_id, self.db)
         return result
 
-    def _store_orders(self, account_id: int, tenant_id: int, batch: ChannelOrdersBatch) -> int:
+    def _store_orders(self, account_id: int, tenant_id: int, batch: ChannelOrdersBatch) -> None:
         rows = [
             {**asdict(line), "tenant_id": tenant_id, "account_id": account_id,
              "sku": _cut(_normalize_sku(line.sku), 255)}
@@ -176,7 +177,6 @@ class ChannelImportService:
                 where=(OrderRaw.account_id == stmt.excluded.account_id)
                 & (OrderRaw.tenant_id == stmt.excluded.tenant_id),
             ))
-        return len(rows)
 
     def _store_billing(
         self, account_id: int, tenant_id: int, channel: str, order_ids: list[str],

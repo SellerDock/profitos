@@ -6,7 +6,7 @@ Format opiera się na [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/).
 
 ### Dodano
 
-- Integracje Empik Marketplace i Shopify: zamówienia, prowizje Empik, opłaty Shopify Payments, zwroty, oferty i stany magazynowe w tych samych widokach co Allegro. Opis: [docs/integracje.md](docs/integracje.md).
+- Integracje Empik Marketplace i Shopify: zamówienia, prowizje Empik, opłaty Shopify Payments, zwroty, oferty i stany magazynowe w tych samych widokach co Allegro. Opłata Shopify Payments od anulowanego zamówienia jest liczona jako koszt, bez sprzedaży. Opis: [docs/integracje.md](docs/integracje.md).
 - Klucze Empiku i Shopify są przechowywane w bazie w postaci zaszyfrowanej.
 
 ### Zmieniono

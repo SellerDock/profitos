@@ -1,5 +1,5 @@
 """Empik and Shopify data end to end: database rows and dashboard numbers."""
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 import httpx
@@ -32,6 +32,7 @@ from tests.channel_fakes import (
     shopify_order,
     shopify_refund,
     shopify_variant,
+    stamp,
 )
 
 D = Decimal
@@ -333,3 +334,104 @@ def test_export_completeness_uses_the_stages_of_the_channel(db_session, tenant, 
     result = _load_completeness(db, tenant, [account.id], date.today() - timedelta(days=1))
     assert result[account.id]["partial"] is False
     assert set(result[account.id]["stages"]) == {"orders", "billing", "offers", "payment_refunds"}
+
+
+def test_orders_count_is_distinct_orders_not_lines(db_session, tenant, monkeypatch):
+    db = db_session
+    shop = add_account(db, tenant, "shopify", "test-shop.myshopify.com")
+    shop.access_token = encrypt_secret(SHOPIFY_TOKEN)
+    db.commit()
+    empik = add_account(db, tenant, "empik", "2001")
+    serve(monkeypatch, FakeShopify(orders=[
+        shopify_order(9101, [shopify_line(1, sku="SKU-A", variant=11, quantity=1, price="10.00"),
+                             shopify_line(2, sku="SKU-B", variant=12, quantity=2, price="10.00")]),
+        shopify_order(9102, [shopify_line(3, sku="SKU-A", variant=11, quantity=1, price="10.00")]),
+    ]))
+    shopify_result = ImportService(db).sync_account(shop.id)
+    serve(monkeypatch, FakeEmpik(orders=[empik_order("O9", [
+        empik_line("O9-1", sku="SKU-A", offer_id=1, quantity=1, price=10, commission=1),
+        empik_line("O9-2", sku="SKU-B", offer_id=2, quantity=1, price=10, commission=1),
+    ])]))
+    empik_result = ImportService(db).sync_account(empik.id)
+
+    assert (shopify_result.error, empik_result.error) == (None, None)
+    assert (shopify_result.orders_count, empik_result.orders_count) == (2, 1)
+    logs = {log.account_id: log.orders_count for log in db.query(SyncLog).filter_by(tenant_id=tenant)}
+    assert logs == {shop.id: 2, empik.id: 1}
+
+
+def test_shopify_fee_of_a_cancelled_order_is_a_cost_without_a_sale(db_session, tenant, monkeypatch):
+    db = db_session
+    shop = add_account(db, tenant, "shopify", "test-shop.myshopify.com")
+    shop.access_token = encrypt_secret(SHOPIFY_TOKEN)
+    db.commit()
+    # SKU-GONE is only on the cancelled order and its variant is not an offer any more,
+    # so the order line is the only link between the fee and the SKU.
+    serve(monkeypatch, FakeShopify(
+        orders=[
+            shopify_order(9201, [shopify_line(1, sku="SKU-A", variant=11, quantity=1, price="123.00")],
+                          transactions=[shopify_fee(1, "3.69")]),
+            shopify_order(9202, [shopify_line(2, sku="SKU-GONE", variant=99, quantity=1, price="200.00")],
+                          financial="REFUNDED", cancelled=stamp(1),
+                          transactions=[shopify_fee(2, "4.41", "1.01")],
+                          refunds=[shopify_refund(2, total="200.00", lines=[(2, 1, "200.00", "0.00")])]),
+        ],
+        variants=[shopify_variant(11, sku="SKU-A")],
+    ))
+    result = ImportService(db).sync_account(shop.id)
+    assert result.error is None, result.error
+    assert result.orders_count == 2
+    engine = engine_for(db, tenant)
+    today = date.today()
+    ordered = date.fromisoformat(stamp()[:10])
+
+    def custom(first, last):
+        return get_custom_period(first.isoformat(), last.isoformat())
+
+    # Short (narrowed CTEs) and long periods, one account and all accounts.
+    for window in (period(), custom(today - timedelta(days=40), today), custom(ordered, ordered)):
+        for account_id in (None, shop.id):
+            summary = engine.summary(window, account_id=account_id)
+            assert (summary.sales_gross_value, summary.revenue_gross) == ("123.00", "123.00")
+            assert (summary.units_sold, summary.orders_count) == (1, 1)
+            # 3.69 + 5.42; net: 3.69 (no VAT) + 4.41
+            assert (summary.commission_cost, summary.total_allegro, summary.total_allegro_net) == ("9.11", "9.11", "8.10")
+        rows = {row.sku_key: row for row in engine.products(window)}
+        gone = rows["SKU-GONE"]
+        assert (gone.units_sold, gone.cogs_units, gone.revenue_gross) == (0, "0.00", "0.00")
+        assert (gone.commission_cost, gone.total_allegro, gone.total_allegro_net) == ("5.42", "5.42", "4.41")
+        assert rows["SKU-A"].total_allegro == "3.69"
+        detail = engine.product_detail("SKU-GONE", window, None, "PLN")
+        assert (detail.units_sold, detail.commission_cost, detail.total_allegro_net) == (0, "5.42", "4.41")
+
+    # The cost belongs to the order's date, not to any other day.
+    other_day = custom(ordered + timedelta(days=1), ordered + timedelta(days=1))
+    assert engine.summary(other_day).commission_cost == "0.00"
+
+
+def test_allegro_cancelled_order_commission_stays_out_of_the_results(db_session, tenant):
+    db = db_session
+    account = Account(tenant_id=tenant, name="allegro", allegro_client_id="cid", allegro_client_secret="s")
+    db.add(account)
+    db.flush()
+    bought = datetime.combine(date.today() - timedelta(days=2), time(10))
+    for number, status, fees in (("sold", "READY_FOR_PROCESSING", ["-5.00"]), ("gone", "CANCELLED", ["-16.02", "10.00"])):
+        db.add(OrderRaw(
+            tenant_id=tenant, account_id=account.id, line_item_id=f"al-{tenant}-{number}", order_id=f"al-{tenant}-{number}",
+            offer_id="al-offer", sku="SKU-AL", quantity=1, unit_price=Decimal("100.00"),
+            delivery_amount=Decimal("0"), currency="PLN", status=status, bought_at=bought,
+        ))
+        db.add_all(BillingRaw(
+            tenant_id=tenant, account_id=account.id, entry_id=f"al-{tenant}-{number}-{index}",
+            order_id=f"al-{tenant}-{number}", offer_id="al-offer", type="SUC", amount=Decimal(amount),
+            currency="PLN", occurred_at=bought,
+        ) for index, amount in enumerate(fees))
+    db.add(SkuMaster(tenant_id=tenant, sku_key="SKU-AL", name="Allegro"))
+    db.commit()
+
+    engine = engine_for(db, tenant)
+    summary = engine.summary(period())
+    assert (summary.revenue_gross, summary.commission_cost, summary.total_allegro) == ("100.00", "5.00", "5.00")
+    rows = {row.sku_key: row for row in engine.products(period())}
+    assert (rows["SKU-AL"].commission_cost, rows["SKU-AL"].total_allegro) == ("5.00", "5.00")
+    assert engine.product_detail("SKU-AL", period(), None, "PLN").commission_cost == "5.00"
