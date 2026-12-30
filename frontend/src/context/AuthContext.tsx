@@ -16,9 +16,9 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+export function AuthProvider({ children, prerender = false }: { children: ReactNode; prerender?: boolean }) {
   const [user, setUser] = useState<AuthUser | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!prerender)
   const queryClient = useQueryClient()
   const previousUser = useRef<AuthUser | null>(null)
   const applyUser = useCallback(async (current: AuthUser) => {

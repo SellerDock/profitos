@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
 import { PublicSecurityLayout } from './components/PublicSecurityLayout'
@@ -80,13 +81,20 @@ function SecurityPage() {
   )
 }
 
-export default function App() {
+function RemovePrerender() {
+  const { loading } = useAuth()
+  useLayoutEffect(() => { if (!loading) document.getElementById('prerender')?.remove() }, [loading])
+  return null
+}
+
+export default function App({ prerender = false }: { prerender?: boolean }) {
   const mode = useDeploymentMode()
   const { pathname } = useLocation()
   if (!isDeploymentRouteVisible(pathname, mode)) return <Navigate to="/" replace />
 
   return (
-    <AuthProvider>
+    <AuthProvider prerender={prerender}>
+      {!prerender && <RemovePrerender />}
       <Routes>
         <Route index element={mode === 'selfhosted' ? <Navigate to="/dashboard" replace /> : <Home />} />
         <Route path="register" element={<Waitlist />} />
